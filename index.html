@@ -113,6 +113,8 @@
       <div id="preview"></div>
     </section>
 
+    <p class="rank-entry" hidden><button class="btn btn-ghost" type="button" data-rank>みんなのランキングを見る</button></p>
+
     <footer class="foot">
       <p>入力内容はこの端末のブラウザにだけ保存されます。<button class="linklike" id="btn-reset" type="button">すべてリセット</button></p>
       <p>ラブライブ!シリーズのファンが作った非公式サイトです。公式・関係各社とは関係ありません。イベント情報に誤りや抜けがある場合があります。</p>
@@ -134,6 +136,7 @@
     <div class="view-actions">
       <a class="btn btn-primary btn-lg" id="link-make" href="./">自分のまとめを作る</a>
       <button class="btn btn-ghost" id="btn-import" type="button">このリストをもとに編集する</button>
+      <button class="btn btn-ghost rank-entry" type="button" data-rank hidden>みんなのランキングを見る</button>
     </div>
     <footer class="foot">
       <p>ラブライブ!シリーズのファンが作った非公式サイトです。公式・関係各社とは関係ありません。</p>
@@ -151,9 +154,27 @@
     <p class="dialog-lead">SNS に貼ると、こんなプレビューが表示されます。</p>
     <div class="og-preview">
       <img id="share-og" alt="リンクプレビュー画像" width="1200" height="630">
+      <canvas id="card-canvas" width="1200" height="630" role="img" aria-label="写真を背景にしたリンクプレビュー画像" hidden></canvas>
       <div class="og-preview-text">
         <b id="share-og-title"></b>
         <span id="share-og-host"></span>
+      </div>
+    </div>
+    <!-- 写真入りのリンクプレビュー (assets/app.js の SERVER.url を設定したときだけ出る) -->
+    <div class="photo-card" id="photo-card" hidden>
+      <div class="photo-row">
+        <label class="btn btn-ghost photo-pick"><input id="card-file" class="visually-hidden" type="file" accept="image/*"><span id="card-pick-label">背景を自分の写真にする</span></label>
+        <button class="linklike" id="card-clear" type="button" hidden>写真を外す</button>
+      </div>
+      <div class="photo-opts" id="card-opts" hidden>
+        <p class="dialog-note">画像をドラッグすると、写真の見える位置を動かせます。</p>
+        <label class="photo-row">
+          <span class="filter-label">写真の暗さ</span>
+          <input id="card-dim" type="range" min="0" max="85" value="45">
+        </label>
+        <button class="btn btn-primary" id="card-upload" type="button">写真入りのリンクを作る</button>
+        <p class="dialog-note" id="card-note"></p>
+        <p class="dialog-status" id="card-status" role="status"></p>
       </div>
     </div>
     <label class="field">
@@ -169,7 +190,25 @@
       <button class="btn btn-ghost" id="btn-native" type="button" hidden>ほかのアプリで共有</button>
       <a class="btn btn-ghost" id="link-open" target="_blank" rel="noopener">まとめページを開く</a>
     </div>
-    <p class="dialog-note">リストの内容は URL の中に入っています。サーバーには送信・保存されません。</p>
+    <!-- 集計への参加 (SERVER.url を設定したときだけ出る) -->
+    <div class="share-stats" id="share-stats" hidden>
+      <label class="check-inline"><input id="stats-on" type="checkbox"> みんなの集計に参加する</label>
+      <p class="dialog-note">選んだイベントと参加のしかた(現地・LV・配信)だけを集計用のサーバーに送ります。なまえ・ひとこと・自分で追加したイベントは送りません。チェックを外すと、送った内容は削除されます。</p>
+    </div>
+    <p class="dialog-note" id="share-note">リストの内容は URL の中に入っています。サーバーには送信・保存されません。</p>
+  </div>
+</dialog>
+
+<!-- ===== みんなのランキング (集計サーバーがあるときだけ) ===== -->
+<dialog id="rank-dialog" class="dialog" aria-labelledby="rank-title">
+  <form method="dialog" class="dialog-head">
+    <h2 id="rank-title">みんなのランキング</h2>
+    <button class="icon-btn" aria-label="閉じる">×</button>
+  </form>
+  <div class="dialog-body">
+    <p class="dialog-lead" id="rank-lead" role="status"></p>
+    <ol class="rank-list" id="rank-list"></ol>
+    <p class="dialog-note">このサイトで「みんなの集計に参加する」を選んだ人の合計で、実際の動員数とは違います。参加した人が少ないイベントは表示していません。</p>
   </div>
 </dialog>
 

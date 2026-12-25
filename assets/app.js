@@ -10,6 +10,18 @@
   const HASHTAG = 'わたしのラブライブ2026';
   const SITE_NAME = 'わたしのラブライブ!2026';
 
+  // 写真入りのリンクプレビューと集計を受け持つサーバー (server/ のプログラム)。
+  // url が空のあいだは、どちらの機能も画面に出さない。url は https で、末尾は「/」。
+  const SERVER = {
+    url: '',
+    cards: true,          // 写真入りのリンクプレビュー
+    stats: true,          // みんなの集計とランキング
+    statsDefault: false,  // 「集計に参加する」を最初からチェック済みにするか
+  };
+  const HAS_CARDS = !!SERVER.url && SERVER.cards;
+  const HAS_STATS = !!SERVER.url && SERVER.stats;
+  const api = (p) => new URL(p, SERVER.url).href;
+
   const SERIES = [
     { key: 'series',     label: 'シリーズ合同',     short: '合同',         color: '#4b4fd9' },
     { key: 'muse',       label: "μ's",              short: "μ's",          color: '#e4007f' },
@@ -838,19 +850,338 @@
     const comment = fitWeight(state.comment, 280 - xWeight(lead) - 1 - 24 - 1 - xWeight(`#${HASHTAG}`));
     const text = comment ? `${lead}\n${comment}` : lead;
 
-    $('#share-url').value = url;
     $('#share-og').src = new URL(ogImagePath(n), ROOT).href;
     $('#share-og-title').textContent = `${YEAR}年は${n}イベントに参加しました|${SITE_NAME}`;
-    $('#share-og-host').textContent = ROOT.host || 'localhost';
+    share = { n, token, url, title, text };
+    applyShareTargets();
+
+    $('#share-dialog').showModal();
+    if (HAS_CARDS) await openCard();
+    if (HAS_STATS) syncStats();
+  }
+
+  /** いま開いているシェアの内容 (件数・URL・文) */
+  let share = null;
+  /** コピー欄と各ボタンの行き先を決める。写真入りのリンクを作ってあれば、そちらを使う */
+  function applyShareTargets() {
+    const { token, title, text } = share;
+    const url = cardLinkValid() ? `${api(`c/${card.linkId}/${share.n}`)}#d=${token}` : share.url;
+    $('#share-url').value = url;
+    $('#share-og-host').textContent = new URL(url).host || 'localhost';
     $('#share-warn').hidden = url.length < 4000;
     $('#link-open').href = url;
     $('#link-x').href = 'https://x.com/intent/post?' + new URLSearchParams({ text, url, hashtags: HASHTAG });
-
     const native = $('#btn-native');
     native.hidden = typeof navigator.share !== 'function';
     native.onclick = () => navigator.share({ title, text: `${text} #${HASHTAG}`, url }).catch(() => {});
+  }
 
-    $('#share-dialog').showModal();
+  /* ---------- 写真入りのリンクプレビュー (サーバーがあるときだけ) ----------
+     リンクプレビューの画像は先に作ってあり、Pages だけでは人ごとに変えられない。
+     写真を選んだ人は、同じデザインで背景だけ写真にした画像をブラウザで描いてサーバーに預け、
+     サーバーのリンク (写真入りの OGP を返して、このサイトへ転送する) をシェアする。
+     「写真入りのリンクを作る」を押すまで、写真はこの端末の外に出ない。 */
+  const PHOTO_KEY = 'llyear2026:photo';
+  const CARD_W = 1200;
+  const CARD_H = 630;
+  const CARD_MAX_BYTES = 480000; // サーバー側の上限 (500KB) より少し小さく
+  const CARD_FONT = '"M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif';
+  const card = { photo: null, stamp: 0, dim: 45, ox: 0.5, oy: 0.5, linkId: '', linkSig: '' };
+
+  /** 画像に描かれる内容の指紋。作ったリンクが今の見た目と合っているかを確かめるのに使う */
+  const cardSig = () => JSON.stringify([share?.n, state.name, card.stamp, card.dim, card.ox.toFixed(3), card.oy.toFixed(3)]);
+  const cardLinkValid = () => HAS_CARDS && !!card.photo && !!card.linkId && card.linkSig === cardSig();
+
+  const loadImage = (src) => new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+
+  async function setPhoto(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await loadImage(url);
+      // 端末に残しておける大きさにするため、長辺 1920px まで縮小する
+      const scale = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * scale);
+      c.height = Math.round(img.naturalHeight * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL('image/jpeg', 0.86);
+      card.photo = await loadImage(dataUrl);
+      card.stamp = Date.now();
+      card.ox = 0.5;
+      card.oy = 0.5;
+      try { localStorage.setItem(PHOTO_KEY, dataUrl); } catch { /* 容量オーバーでも今回の表示には使える */ }
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  /** 写真を背景にして、事前生成のリンクプレビュー画像 (tools/build-share.mjs) と同じ並びで描く */
+  function drawCard() {
+    const canvas = $('#card-canvas');
+    const W = CARD_W;
+    const H = CARD_H;
+    const ctx = canvas.getContext('2d');
+    const pad = 72;
+    const font = (px) => `800 ${px}px ${CARD_FONT}`;
+    const shadow = (on) => { ctx.shadowColor = on ? 'rgba(0, 0, 0, .5)' : 'transparent'; ctx.shadowBlur = on ? 14 : 0; };
+
+    // 背景の写真 (全体を覆うように拡大し、選んだ位置で切り抜く) と、文字を読みやすくする暗幕
+    const iw = card.photo.naturalWidth;
+    const ih = card.photo.naturalHeight;
+    const cover = Math.max(W / iw, H / ih);
+    shadow(false);
+    ctx.drawImage(card.photo, (W - iw * cover) * card.ox, (H - ih * cover) * card.oy, iw * cover, ih * cover);
+    ctx.fillStyle = `rgba(20, 16, 50, ${card.dim / 100})`;
+    ctx.fillRect(0, 0, W, H);
+    ctx.textBaseline = 'alphabetic';
+
+    // 左上のラベル
+    ctx.font = font(30);
+    const brand = SITE_NAME.replace(String(YEAR), '');
+    const bw = ctx.measureText(brand).width;
+    const yw = ctx.measureText(String(YEAR)).width;
+    ctx.fillStyle = 'rgba(27, 22, 66, .72)';
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(pad, 60, bw + yw + 56, 65, 32.5);
+    else ctx.rect(pad, 60, bw + yw + 56, 65);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.fillText(brand, pad + 28, 103);
+    ctx.fillStyle = '#ffd93b';
+    ctx.fillText(String(YEAR), pad + 28 + bw, 103);
+
+    // 右上のハッシュタグ
+    shadow(true);
+    ctx.font = font(26);
+    ctx.fillStyle = '#ebe8ff';
+    const tag = `#${HASHTAG}`;
+    ctx.fillText(tag, W - pad - ctx.measureText(tag).width, 102);
+
+    // 見出し (なまえが入っていて幅に収まれば、なまえ入りにする)
+    ctx.fillStyle = '#fff';
+    ctx.font = font(44);
+    const plain = `${YEAR}年、ラブライブ!関連の`;
+    const named = state.name ? `${state.name}さんは${plain}` : plain;
+    ctx.fillText(ctx.measureText(named).width <= W - pad * 2 ? named : plain, pad, 192);
+
+    // 件数
+    const total = String(share.n);
+    const numPx = total.length >= 4 ? 214 : total.length === 3 ? 236 : 250;
+    ctx.font = font(numPx);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${(-0.03 * numPx).toFixed(1)}px`;
+    ctx.fillStyle = '#ffd93b';
+    ctx.fillText(total, pad - 6, 418);
+    const nw = ctx.measureText(total).width;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
+    ctx.fillStyle = '#fff';
+    ctx.font = font(78);
+    ctx.fillText('イベント', pad + nw + 24, 356);
+    ctx.font = font(40);
+    ctx.fillStyle = '#ebe8ff';
+    ctx.fillText('に参加しました!', pad + nw + 24, 416);
+    shadow(false);
+  }
+
+  /** 写真があるかどうかで、プレビューと操作の見せ方を切り替える */
+  function renderCard() {
+    const has = !!card.photo;
+    $('#share-og').hidden = has;
+    $('#card-canvas').hidden = !has;
+    $('#card-pick-label').textContent = has ? '写真を変える' : '背景を自分の写真にする';
+    $('#card-clear').hidden = !has;
+    $('#card-opts').hidden = !has;
+    if (has) {
+      $('#card-dim').value = card.dim;
+      $('#card-note').textContent = `押すと、この画像を ${new URL(SERVER.url).host} に送って保存します。リンクを知っている人は誰でもこの画像を見られます。`;
+      drawCard();
+      $('#card-status').textContent = cardLinkValid()
+        ? '写真入りのリンクになっています。下の URL やボタンでシェアできます。'
+        : card.linkId
+          ? '内容が変わったので、もう一度「写真入りのリンクを作る」を押してください。いまは写真なしのリンクです。'
+          : 'いまは写真なしのリンクです。「写真入りのリンクを作る」を押すと、このプレビューで表示されます。';
+    } else {
+      $('#card-status').textContent = '';
+    }
+    applyShareTargets();
+  }
+
+  async function openCard() {
+    $('#photo-card').hidden = false;
+    if (!card.photo) {
+      try {
+        const saved = localStorage.getItem(PHOTO_KEY);
+        if (saved) { card.photo = await loadImage(saved); card.stamp = saved.length; }
+      } catch { /* 保存した写真が読めなくても続行 */ }
+    }
+    // 文字のフォントを先に読み込んでから描く (読めなければ端末のフォントで描く)
+    if (card.photo) await loadCardFont();
+    renderCard();
+  }
+  const loadCardFont = () => document.fonts.load(`800 40px ${CARD_FONT}`, `${SITE_NAME}さんは年、関連のイベントに参加しました0123456789`).catch(() => {});
+
+  /** 上限に収まる JPEG にする (収まらなければ画質を下げる) */
+  async function cardBlob() {
+    for (const quality of [0.9, 0.8, 0.7, 0.55]) {
+      const blob = await new Promise((resolve) => { $('#card-canvas').toBlob(resolve, 'image/jpeg', quality); });
+      if (blob && blob.size <= CARD_MAX_BYTES) return blob;
+    }
+    return null;
+  }
+
+  async function uploadCard() {
+    const btn = $('#card-upload');
+    const status = $('#card-status');
+    btn.disabled = true;
+    status.textContent = '送信しています…';
+    const sig = cardSig();
+    try {
+      const blob = await cardBlob();
+      if (!blob) throw new Error('too large');
+      const res = await fetch(api(`api/cards?n=${share.n}`), { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+      if (!res.ok) throw Object.assign(new Error('refused'), { status: res.status });
+      const { id } = await res.json();
+      if (!/^[A-Za-z0-9_-]{16}$/.test(id)) throw new Error('bad reply');
+      card.linkId = id;
+      card.linkSig = sig;
+      renderCard();
+    } catch (err) {
+      status.textContent = err.status === 429
+        ? '送信の回数が上限に達しました。しばらくしてから試してください。写真なしのリンクはそのまま使えます。'
+        : 'サーバーに送れませんでした。写真なしのリンクはそのまま使えます。';
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function initCard() {
+    $('#card-file').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        await setPhoto(file);
+        await loadCardFont();
+      } catch {
+        toast('この写真は読み込めませんでした');
+        return;
+      }
+      renderCard();
+    });
+    $('#card-clear').addEventListener('click', () => {
+      card.photo = null;
+      card.linkId = '';
+      try { localStorage.removeItem(PHOTO_KEY); } catch { /* 続行 */ }
+      renderCard();
+      $('#card-file').focus();
+    });
+    $('#card-dim').addEventListener('input', (e) => { card.dim = +e.target.value; renderCard(); });
+    $('#card-upload').addEventListener('click', uploadCard);
+
+    // ドラッグで写真の見える位置を動かす
+    const canvas = $('#card-canvas');
+    let drag = null;
+    canvas.addEventListener('pointerdown', (e) => {
+      drag = { x: e.clientX, y: e.clientY };
+      canvas.setPointerCapture(e.pointerId);
+      canvas.classList.add('is-dragging');
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!drag || !card.photo) return;
+      const k = canvas.width / canvas.getBoundingClientRect().width;
+      const cover = Math.max(canvas.width / card.photo.naturalWidth, canvas.height / card.photo.naturalHeight);
+      const slackX = canvas.width - card.photo.naturalWidth * cover;   // 0 以下
+      const slackY = canvas.height - card.photo.naturalHeight * cover;
+      if (slackX < -1) card.ox = Math.min(1, Math.max(0, card.ox + ((e.clientX - drag.x) * k) / slackX));
+      if (slackY < -1) card.oy = Math.min(1, Math.max(0, card.oy + ((e.clientY - drag.y) * k) / slackY));
+      drag = { x: e.clientX, y: e.clientY };
+      renderCard();
+    });
+    const endDrag = () => { drag = null; canvas.classList.remove('is-dragging'); };
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+  }
+
+  /* ---------- みんなの集計 (サーバーがあるときだけ) ----------
+     チェックを入れた人のぶんだけ、選んだイベントの ID と参加のしかたを送る。
+     端末ごとの番号 (でたらめな文字列) を付けて、同じ人が送り直しても1人として数えられるようにする。 */
+  const STATS_KEY = 'llyear2026:stats';    // '1' = 参加する / '0' = しない
+  const DEVICE_KEY = 'llyear2026:device';
+
+  function statsOn() {
+    try {
+      const saved = localStorage.getItem(STATS_KEY);
+      return saved === null ? SERVER.statsDefault : saved === '1';
+    } catch { return false; }
+  }
+  function deviceId() {
+    let id = localStorage.getItem(DEVICE_KEY) || '';
+    if (!/^[A-Za-z0-9_-]{22}$/.test(id)) {
+      id = b64u.enc(crypto.getRandomValues(new Uint8Array(16)));
+      localStorage.setItem(DEVICE_KEY, id);
+    }
+    return id;
+  }
+  /** 今の選択を送る。on が false なら空で送り、サーバーに残っているぶんを消してもらう */
+  function sendStats(on) {
+    try {
+      const picks = on ? Object.fromEntries(Object.entries(state.picks).filter(([id]) => catalogById.has(id))) : {};
+      fetch(api('api/stats'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device: deviceId(), picks }),
+        keepalive: true,
+      }).catch(() => {}); // 集計に送れなくても、シェアはそのまま使える
+    } catch { /* localStorage が使えない端末では送らない */ }
+  }
+  /** シェアの画面を開いたとき: チェックの状態を映し、参加中なら今の選択を送る */
+  function syncStats() {
+    $('#share-stats').hidden = false;
+    $('#stats-on').checked = statsOn();
+    if (statsOn()) sendStats(true);
+  }
+
+  async function openRank() {
+    const lead = $('#rank-lead');
+    const list = $('#rank-list');
+    list.innerHTML = '';
+    lead.textContent = '読み込んでいます…';
+    $('#rank-dialog').showModal();
+    let data;
+    try {
+      const res = await fetch(api('api/stats'));
+      if (!res.ok) throw new Error('refused');
+      data = await res.json();
+    } catch {
+      lead.textContent = '集計を読み込めませんでした。時間をおいて、もう一度開いてください。';
+      return;
+    }
+    const seriesOf = new Map(catalog.map((ev) => [ev.tour, ev.series]));
+    const rows = (Array.isArray(data.tours) ? data.tours : []).filter((t) => t && typeof t.tour === 'string').slice(0, 50);
+    if (!rows.length) {
+      lead.textContent = `まだ集計できるだけの参加がありません(いま ${Number(data.people) || 0} 人が参加中)。`;
+      return;
+    }
+    lead.textContent = `${Number(data.people) || 0} 人が参加中。参加した人が多い順です。`;
+    list.innerHTML = rows.map((t, i) => {
+      const s = SERIES_BY_KEY[seriesOf.get(t.tour) || t.series];
+      const forms = FORMS.map((f) => [f.label, Number(t[f.key]) || 0]).filter(([, n]) => n).map(([label, n]) => `${label} ${n}回`).join(' ・ ');
+      return `<li>
+        <span class="rank-no">${i + 1}</span>
+        <span class="rank-main"><b>${esc(t.tour)}</b><small>${esc([s?.label, forms].filter(Boolean).join(' / '))}</small></span>
+        <span class="rank-num"><b>${Number(t.people) || 0}</b> 人</span>
+      </li>`;
+    }).join('');
+  }
+  function initServerFeatures() {
+    if (!HAS_CARDS) { try { localStorage.removeItem(PHOTO_KEY); } catch { /* 続行 */ } }
+    if (!HAS_STATS) return;
+    for (const el of document.querySelectorAll('.rank-entry')) el.hidden = false;
+    document.addEventListener('click', (e) => { if (e.target.closest('[data-rank]')) openRank(); });
   }
 
   async function copyText(text) {
@@ -1018,8 +1349,14 @@
     $('#tab-pick').addEventListener('click', () => setTab('pick'));
     $('#tab-summary').addEventListener('click', () => setTab('summary'));
     $('#btn-share').addEventListener('click', openShare);
-    // 廃止した「背景を自分の写真にする」機能が端末に残した写真を消す
-    try { localStorage.removeItem('llyear2026:photo'); } catch { /* 続行 */ }
+    if (HAS_CARDS) initCard();
+    if (HAS_STATS) {
+      $('#stats-on').addEventListener('change', (e) => {
+        try { localStorage.setItem(STATS_KEY, e.target.checked ? '1' : '0'); } catch { /* 続行 */ }
+        sendStats(e.target.checked);
+      });
+    }
+    if (SERVER.url) $('#share-note').textContent = 'リストの内容は URL の中に入っています。写真入りのリンクを作ったときと、集計に参加したとき以外は、サーバーには送信されません。';
     $('#btn-copy').addEventListener('click', () => copyText($('#share-url').value));
     $('#share-url').addEventListener('focus', (e) => e.target.select());
     $('#share-dialog').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
@@ -1096,6 +1433,7 @@
   }
 
   document.addEventListener('click', onFoldClick);
+  initServerFeatures();
   window.addEventListener('hashchange', () => location.reload());
   boot();
 })();
