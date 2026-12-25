@@ -813,6 +813,19 @@
     toast.t = setTimeout(() => { el.hidden = true; }, 2200);
   }
 
+  /** X の文字数の数え方 (英数字などは 1、かな・漢字・絵文字などは 2) */
+  const xWeight = (str) => Array.from(str).reduce((sum, ch) => {
+    const c = ch.codePointAt(0);
+    return sum + (c <= 0x10ff || (c >= 0x2000 && c <= 0x200d) || (c >= 0x2010 && c <= 0x201f) || (c >= 0x2032 && c <= 0x2037) ? 1 : 2);
+  }, 0);
+  /** 重みが budget に収まるように、必要なら末尾を「…」で切る */
+  function fitWeight(str, budget) {
+    if (xWeight(str) <= budget) return str;
+    const chars = Array.from(str);
+    while (chars.length && xWeight(chars.join('')) + 2 > budget) chars.pop();
+    return chars.length ? chars.join('').trimEnd() + '…' : '';
+  }
+
   async function openShare() {
     const n = countOf(state);
     if (!n) return;
@@ -820,7 +833,10 @@
     const url = new URL(sharePath(n), ROOT).href + '#d=' + token;
     const title = `${state.name ? state.name + 'さんは' : ''}${YEAR}年、${n}イベントに参加しました`;
     // なまえが入っていれば、投稿の文にも入れる (本人の投稿になるので「さん」は付けない)
-    const text = `${state.name ? `${state.name}の${YEAR}年は、` : `${YEAR}年は`}ラブライブ!関連のイベントに ${n} 回参加しました!`;
+    const lead = `${state.name ? `${state.name}の${YEAR}年は、` : `${YEAR}年は`}ラブライブ!関連のイベントに ${n} 回参加しました!`;
+    // ひとことは改行して続ける。X の文字数 (URL とハッシュタグ込みで 280) を超えるぶんは末尾を切る
+    const comment = fitWeight(state.comment, 280 - xWeight(lead) - 1 - 24 - 1 - xWeight(`#${HASHTAG}`));
+    const text = comment ? `${lead}\n${comment}` : lead;
 
     $('#share-url').value = url;
     $('#share-og').src = new URL(ogImagePath(n), ROOT).href;
