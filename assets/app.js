@@ -549,14 +549,16 @@
     return short === tour ? tour : `${(SERIES_BY_KEY[ev.series] || SERIES_BY_KEY.other).short}:${short}`;
   }
 
-  /** タブ・チップ・検索・「選択済みだけ」 */
-  function passBase(ev) {
+  /** 検索・「選択済みだけ」 */
+  function passSearch(ev) {
     if (ui.only && !ev.custom && !(ev.id in state.picks)) return false;
     const q = ui.query.trim().toLowerCase();
-    if (q) {
-      const hay = [ev.title, ev.venue, ev.pref, ev.cast, (SERIES_BY_KEY[ev.series] || {}).label].filter(Boolean).join(' ').toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
+    if (!q) return true;
+    const hay = [ev.title, ev.venue, ev.pref, ev.cast, (SERIES_BY_KEY[ev.series] || {}).label].filter(Boolean).join(' ').toLowerCase();
+    return hay.includes(q);
+  }
+  /** タブとその下のチップ (検索中・「選択済みだけ」のときは効かない) */
+  function passPrimary(ev) {
     if (isBypassed()) return true;
     if (ui.seg === 'cast') {
       if (!isCastEvent(ev)) return false;
@@ -567,9 +569,11 @@
     if (isCastEvent(ev)) return false;
     return ui.series === 'all' || ev.series === ui.series;
   }
-  /** except に指定した条件だけを無視して判定する (その条件の選択肢を数えるため) */
+  /** except に指定した条件だけを無視して判定する (その条件の選択肢を数えるため)。
+      except が 'primary' のときはタブとチップを無視する */
   function matches(ev, except) {
-    if (!passBase(ev)) return false;
+    if (!passSearch(ev)) return false;
+    if (except !== 'primary' && !passPrimary(ev)) return false;
     if (ui.region !== 'all' && (ui.region === 'abroad') !== !!ev.abroad) return false;
     for (const f of FACETS) {
       if (f.key === except || !facetActive(f)) continue;
@@ -582,9 +586,33 @@
     return allEvents().filter((ev) => matches(ev)).sort(byDate);
   }
 
+  /** パネルの「声優」: 上のタブ・チップと同じ状態 (ui.castName) を名前から直接選べるようにしたもの */
+  function castFacetHTML(all) {
+    const rows = new Map(); // 名前 → 行キーの集合 (ほかの条件を満たすキャスト個人のイベント)
+    for (const ev of all) {
+      if (!isCastEvent(ev) || !matches(ev, 'primary')) continue;
+      for (const n of castNamesOf(ev)) rows.set(n, (rows.get(n) || new Set()).add(rowOf(ev)));
+    }
+    const current = castPick();
+    const groups = CAST_GROUPS.map((g) => ({
+      label: SERIES_BY_KEY[g.key].label,
+      names: g.names.filter((n) => rows.has(n) || n === current),
+    })).filter((g) => g.names.length);
+    return `<label class="field facet">
+      <span class="field-label">声優 <small>(キャスト個人のイベント)</small></span>
+      <select data-castpick>
+        <option value="">指定なし(候補 ${rows.size}人)</option>
+        ${groups.map((g) => `<optgroup label="${esc(g.label)}">${g.names.map((n) => `
+          <option value="${esc(n)}"${n === current ? ' selected' : ''}>${esc(n)}(${rows.has(n) ? rows.get(n).size : 0})</option>`).join('')}</optgroup>`).join('')}
+      </select>
+    </label>`;
+  }
+  /** いま名前で絞り込んでいる声優 (検索中などタブが効いていないときは空) */
+  const castPick = () => (ui.seg === 'cast' && !isBypassed() ? ui.castName : '');
+
   function renderMore() {
     const all = allEvents();
-    const html = FACETS.map((f) => {
+    const html = castFacetHTML(all) + FACETS.map((f) => {
       const found = new Map(); // value → { value, n, first, ev }
       for (const ev of all) {
         const v = f.valueOf(ev);
@@ -622,7 +650,7 @@
         </div>
       </div>`;
     }).join('');
-    const active = FACETS.filter(facetActive).length;
+    const active = FACETS.filter(facetActive).length + (castPick() ? 1 : 0);
     const hits = countRows(all.filter((ev) => matches(ev)));
     // パネルが長いので、いま何件まで絞れているかをパネルの中にも出す
     $('#more-body').innerHTML = html + `<p class="more-result"><span><b>${hits}</b>件の公演が該当</span>${
@@ -901,6 +929,7 @@
     $('#more-body').addEventListener('click', (e) => {
       if (e.target.closest('[data-clear]')) {
         resetFacets();
+        ui.castName = '';
         applyFacets('#more-box summary');
         return;
       }
@@ -912,6 +941,25 @@
       applyFacets(`#more-body button[data-facet="${facet}"][data-value="${CSS.escape(value)}"]`);
     });
     $('#more-body').addEventListener('change', (e) => {
+      const cast = e.target.closest('select[data-castpick]');
+      if (cast) {
+        // 名前を選んだら「キャスト個人のイベント」側に切り替えて、その人だけにする
+        if (cast.value) {
+          ui.seg = 'cast';
+          ui.castGroup = CAST_GROUP_OF[cast.value];
+          ui.castName = cast.value;
+          if (isBypassed()) {
+            ui.query = '';
+            ui.only = false;
+            $('#f-search').value = '';
+            $('#f-only').checked = false;
+          }
+        } else {
+          ui.castName = '';
+        }
+        applyFacets('#more-body select[data-castpick]');
+        return;
+      }
       const sel = e.target.closest('select[data-facet]');
       if (!sel) return;
       ui.f[sel.dataset.facet] = sel.value;
@@ -919,6 +967,7 @@
     });
     $('#btn-clear').addEventListener('click', () => {
       resetFacets();
+      ui.castName = '';
       ui.region = 'all';
       applyFacets();
     });
