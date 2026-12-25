@@ -42,7 +42,7 @@ GitHub Pages は静的配信なので、共有内容に合わせて OGP を動�
 
 - `series`: `series`(合同) / `muse` / `aqours` / `nijigasaki` / `liella` / `hasunosora` / `ikizurai` / `musical` / `cast` / `other`
 - `pref`: 国内は都道府県名(「東京」「北海道」など)、海外は国・都市名。都道府県名でなければ「海外」として扱われます
-- `kind`: `live` / `fanmeeting` / `event`(トーク・番組イベントなど)/ `fes` / `stage` / `greeting`(舞台挨拶)/ `release`(リリイベ・お渡し会)/ `virtual`(バーチャルライブ・配信のみ)
+- `kind`: `live` / `fanmeeting` / `event`(トーク・番組イベントなど)/ `fes` / `stage` / `greeting`(舞台挨拶)/ `release`(リリイベ・お渡し会)/ `virtual`(バーチャルライブ・配信のみ)/ `other`(他作品のイベント:キャストが出演するアニメ作品のイベント、朗読劇、舞台など)
 - `tour`: 公演・ツアー名(タイトルから「大阪公演」「Day1」「昼公演」などを除いたもの)。同じツアーの公演をまとめて絞り込むのに使います
 - `slot`: 同じ日に複数回あるときの公演回(昼・1部 = 1、夜・2部 = 2 …)。1日1公演なら省略
 - `cast`: キャスト個人のイベントの出演者名(複数は「・」区切り)。キャスト別の絞り込みに使います。名前とグループの対応は `assets/app.js` の `CAST_GROUPS`

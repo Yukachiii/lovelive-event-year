@@ -53,6 +53,7 @@
     { key: 'greeting', label: '舞台挨拶' },
     { key: 'release', label: 'リリイベ・お渡し会' },
     { key: 'virtual', label: 'バーチャル・配信' },
+    { key: 'other', label: '他作品のイベント' },
   ];
 
   const FORMS = [
