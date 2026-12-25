@@ -286,6 +286,9 @@ input::placeholder { color: #a9a6bd; }
 #region-seg button[aria-pressed="true"] { color: var(--ink); }
 .seg button[aria-pressed="true"] { background: #fff; color: var(--brand-ink); box-shadow: 0 1px 3px rgba(27, 22, 66, .16); }
 
+.show-all { display: flex; width: 100%; margin-top: 12px; gap: 8px; }
+.show-all small { font-family: var(--font-body); font-weight: 400; font-size: 12px; color: var(--ink-2); }
+#catalog, .sum-list { scroll-margin-top: 12px; }
 .empty { text-align: center; padding: 30px 18px; color: var(--ink-2); font-size: 14px; }
 .empty-title { margin-bottom: 6px; font-family: var(--font-round); font-weight: 800; font-size: 16px; color: var(--ink); }
 

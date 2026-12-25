@@ -67,6 +67,16 @@
 
   /* ---------- 状態 ---------- */
 
+  // 長い一覧は途中までで畳み、「すべて表示する」で開く (スマホは10件、広い画面は20件)
+  const LIST_LIMIT = matchMedia('(min-width: 720px)').matches ? 20 : 10;
+  const isCollapsible = (n) => n > LIST_LIMIT + 2; // 1〜2件のためだけにボタンは出さない
+  let listExpanded = false;
+  let summaryExpanded = false;
+  let viewData = null;            // 閲覧モードで表示中のデータ
+  const foldButton = (kind, expanded, rest) => (expanded
+    ? `<button type="button" class="btn btn-ghost show-all" data-show-less="${kind}">折りたたむ</button>`
+    : `<button type="button" class="btn btn-ghost show-all" data-show-all="${kind}">すべて表示する<small>残り${rest}件</small></button>`);
+
   let catalog = [];               // [{id,date,title,series,kind,venue,pref,cast}]
   let catalogById = new Map();
   const state = { name: '', comment: '', picks: {}, customs: [] };
@@ -288,8 +298,10 @@
       ['いちばん通った月', peakMonths.slice(0, 2).map((m) => m + '月').join('・') + (peakMonths.length > 2 ? ' ほか' : ''), `${peakMonths.length > 1 ? '各' : ''}${peak}回`, true],
     ];
 
+    const foldable = isCollapsible(total);
+    const shown = foldable && !summaryExpanded ? items.slice(0, LIST_LIMIT) : items;
     const months = [];
-    for (const it of items) {
+    for (const it of shown) {
       const m = +it.date.slice(5, 7);
       if (!months.length || months[months.length - 1].m !== m) months.push({ m, list: [] });
       months[months.length - 1].list.push(it);
@@ -318,9 +330,9 @@
         </ul>
       </section>
 
-      <section aria-label="参加イベント一覧">
+      <section class="sum-list" aria-label="参加イベント一覧">
         ${months.map((g) => `
-          <h2 class="month"><span>${g.m}月</span><small>${g.list.length}件</small></h2>
+          <h2 class="month"><span>${g.m}月</span><small>${monthCount[g.m]}件</small></h2>
           <ol class="timeline">
             ${g.list.map((it) => {
               const d = fmtDate(it.date);
@@ -334,6 +346,7 @@
               </li>`;
             }).join('')}
           </ol>`).join('')}
+        ${foldable ? foldButton('summary', summaryExpanded, total - shown.length) : ''}
       </section>
       ${missing ? `<p class="list-note">※ ${missing}件はイベントデータが更新されたため表示できません。</p>` : ''}
     </article>`;
@@ -555,12 +568,17 @@
     $('#btn-clear').hidden = !active && ui.region === 'all';
   }
 
-  function renderCatalog() {
+  /** keep: 絞り込みが変わっていない再描画 (開いた一覧を畳み直さない) */
+  function renderCatalog({ keep = false } = {}) {
+    if (!keep) listExpanded = false;
     const list = visibleEvents();
+    const foldable = isCollapsible(list.length);
+    const shown = foldable && !listExpanded ? list.slice(0, LIST_LIMIT) : list;
     const box = $('#catalog');
     $('#list-note').textContent = !catalog.length ? ''
-      : isBypassed() ? `すべてのイベントから ${list.length}件を表示中。`
-      : `${list.length}件を表示中。1公演ごとにチェックできます。`;
+      : `${isBypassed() ? 'すべてのイベントから ' : ''}${
+        shown.length < list.length ? `${list.length}件中 ${shown.length}件を表示中。` : `${list.length}件を表示中。`}${
+        isBypassed() ? '' : '1公演ごとにチェックできます。'}`;
     if (!list.length) {
       box.innerHTML = `<div class="card empty"><p class="empty-title">該当するイベントがありません</p>
         <p>条件を変えるか、「リストにないイベントを追加する」から自分で追加できます。</p></div>`;
@@ -568,7 +586,7 @@
     }
     let html = '';
     let cur = 0;
-    for (const ev of list) {
+    for (const ev of shown) {
       const m = +ev.date.slice(5, 7);
       if (m !== cur) {
         if (cur) html += '</ul>';
@@ -577,7 +595,24 @@
       }
       html += rowHTML(ev);
     }
-    box.innerHTML = html + '</ul>';
+    box.innerHTML = html + '</ul>' + (foldable ? foldButton('list', listExpanded, list.length - shown.length) : '');
+  }
+
+  /** 「すべて表示する / 折りたたむ」(イベント一覧・まとめ共通) */
+  function onFoldClick(e) {
+    const btn = e.target.closest('[data-show-all], [data-show-less]');
+    if (!btn) return;
+    const expand = 'showAll' in btn.dataset;
+    if ((btn.dataset.showAll || btn.dataset.showLess) === 'list') {
+      listExpanded = expand;
+      renderCatalog({ keep: true });
+      if (expand) document.querySelectorAll('#catalog .ev')[LIST_LIMIT]?.querySelector('input, button')?.focus({ preventScroll: true });
+      else $('#catalog').scrollIntoView({ block: 'start' });
+    } else {
+      summaryExpanded = expand;
+      if (viewData) $('#shared').innerHTML = summaryHTML(viewData, { shared: true }); else renderPreview();
+      if (!expand) $('.sum-list')?.scrollIntoView({ block: 'start' });
+    }
   }
 
   function refreshRow(id) {
@@ -585,7 +620,7 @@
     if (!li) return;
     const ev = catalogById.get(id) || state.customs.map(customEvent).find((c) => c.id === id);
     if (!ev) { li.remove(); return; }
-    if (ui.only && !ev.custom && !(id in state.picks)) { renderCatalog(); return; }
+    if (ui.only && !ev.custom && !(id in state.picks)) { renderCatalog({ keep: true }); return; }
     const tmp = document.createElement('ul');
     tmp.innerHTML = rowHTML(ev);
     const focusSel = document.activeElement && li.contains(document.activeElement)
@@ -706,7 +741,9 @@
       ui.region = 'all';
       resetFacets();
       renderFilters();
-      renderCatalog();
+      listExpanded = true; // 追加したイベントが畳まれて見えなくならないように
+      renderCatalog({ keep: true });
+      $(`#catalog .ev[data-id="${CSS.escape(state.customs[state.customs.length - 1].uid)}"]`)?.scrollIntoView({ block: 'center' });
       onChanged();
       toast('追加しました');
     });
@@ -723,9 +760,10 @@
         return;
       }
       if ('seg' in d) ui.seg = d.seg;
-      else if ('series' in d) ui.series = d.series;
-      else if ('cgroup' in d) { ui.castGroup = d.cgroup; ui.castName = ''; }
-      else ui.castName = d.cname;
+      // 選択中のチップをもう一度押すと「すべて」(キャスト名は「全員」) に戻る
+      else if ('series' in d) ui.series = d.series === ui.series ? 'all' : d.series;
+      else if ('cgroup' in d) { ui.castGroup = d.cgroup === ui.castGroup ? 'all' : d.cgroup; ui.castName = ''; }
+      else ui.castName = d.cname === ui.castName ? '' : d.cname;
       // チップを押したら、検索や「選択済みだけ」は解除してその絞り込みを見せる
       if (isBypassed()) {
         ui.query = '';
@@ -792,7 +830,7 @@
       if (del) {
         state.customs = state.customs.filter((c) => c.uid !== del.dataset.del);
         renderFilters();
-        renderCatalog();
+        renderCatalog({ keep: true });
         onChanged();
       }
     });
@@ -835,6 +873,7 @@
     }
     const n = countOf(data);
     document.title = `${data.name ? data.name + 'さんの' : ''}${YEAR}年 参加イベントまとめ(${n}件)|${SITE_NAME}`;
+    viewData = data;
     $('#shared').innerHTML = summaryHTML(data, { shared: true });
     $('#btn-import').addEventListener('click', () => {
       let has = false;
@@ -866,6 +905,7 @@
     }
   }
 
+  document.addEventListener('click', onFoldClick);
   window.addEventListener('hashchange', () => location.reload());
   boot();
 })();
