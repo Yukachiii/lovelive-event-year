@@ -59,12 +59,16 @@
     </div>
 
     <section id="panel-pick" role="tabpanel" aria-labelledby="tab-pick">
-      <div class="filters">
+      <div class="filters" id="filters">
+        <div class="seg-tabs" id="seg-tabs" role="group" aria-label="イベントの種類"></div>
         <div class="chips" id="series-chips" role="group" aria-label="シリーズで絞り込み"></div>
+        <div class="chips chips-wrap" id="cast-chips" role="group" aria-label="キャストで絞り込み" hidden></div>
         <div class="filter-row">
-          <input id="f-search" type="search" placeholder="イベント名・会場・キャスト名で検索" aria-label="イベントを検索">
+          <span class="filter-label" id="region-label">開催地</span>
+          <span class="seg" id="region-seg" role="group" aria-labelledby="region-label"></span>
           <label class="check-inline"><input id="f-only" type="checkbox"> 選択済みだけ</label>
         </div>
+        <input id="f-search" type="search" placeholder="イベント名・会場・キャスト名で検索" aria-label="イベントを検索">
       </div>
 
       <details class="card add" id="add-box">
@@ -89,6 +93,10 @@
           <label class="field">
             <span class="field-label">参加のしかた</span>
             <select name="form"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">開催地</span>
+            <select name="region"><option value="jp">国内</option><option value="abroad">海外</option></select>
           </label>
           <button class="btn btn-primary" type="submit">追加する</button>
         </form>

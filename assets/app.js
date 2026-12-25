@@ -24,6 +24,25 @@
   ];
   const SERIES_BY_KEY = Object.fromEntries(SERIES.map((s) => [s.key, s]));
 
+  // キャスト個人のイベントを「グループ → 名前」で絞り込むための対応表
+  const CAST_GROUPS = [
+    { key: 'muse',       names: ['新田恵海', '南條愛乃', '内田彩', '三森すずこ', '徳井青空', '飯田里穂', 'Pile', '楠田亜衣奈', '久保ユリカ'] },
+    { key: 'aqours',     names: ['伊波杏樹', '逢田梨香子', '諏訪ななか', '小宮有紗', '斉藤朱夏', '小林愛香', '高槻かなこ', '鈴木愛奈', '降幡愛'] },
+    { key: 'nijigasaki', names: ['大西亜玖璃', '相良茉優', '前田佳織里', '久保田未夢', '村上奈津実', '鬼頭明里', '楠木ともり', '指出毬亜', '田中ちえ美', '小泉萌香', '内田秀', '法元明菜', '矢野妃菜喜', '林鼓子'] },
+    { key: 'liella',     names: ['伊達さゆり', 'Liyuu', '岬なこ', 'ペイトン尚未', '青山なぎさ', '鈴原希実', '薮島朱音', '大熊和奏', '絵森彩', '結那', '坂倉花'] },
+    { key: 'hasunosora', names: ['楡井希実', '野中ここな', '佐々木琴子', '花宮初奈', '月音こな', '菅叶和', '進藤あまね', '来栖りん', '櫻井陽菜', '葉山風花'] },
+  ];
+  const CAST_GROUP_OF = Object.fromEntries(CAST_GROUPS.flatMap((g) => g.names.map((n) => [n, g.key])));
+
+  // 開催地の「国内 / 海外」判定用 (data の pref がこの中になければ海外)
+  const JP_PREFS = new Set(('北海道 青森 岩手 宮城 秋田 山形 福島 茨城 栃木 群馬 埼玉 千葉 東京 神奈川 新潟 富山 石川 福井 山梨 長野 岐阜 静岡 愛知 三重 '
+    + '滋賀 京都 大阪 兵庫 奈良 和歌山 鳥取 島根 岡山 広島 山口 徳島 香川 愛媛 高知 福岡 佐賀 長崎 熊本 大分 宮崎 鹿児島 沖縄').split(' '));
+  const REGIONS = [
+    { key: 'all', label: 'すべて' },
+    { key: 'jp', label: '国内' },
+    { key: 'abroad', label: '海外' },
+  ];
+
   const FORMS = [
     { key: 'g', label: '現地' },
     { key: 'l', label: 'LV' },
@@ -43,7 +62,7 @@
   let catalog = [];               // [{id,date,title,series,kind,venue,pref,cast}]
   let catalogById = new Map();
   const state = { name: '', comment: '', picks: {}, customs: [] };
-  const ui = { series: 'all', query: '', only: false };
+  const ui = { seg: 'series', series: 'all', castGroup: 'all', castName: '', region: 'all', query: '', only: false };
 
   function loadState() {
     try {
@@ -83,6 +102,7 @@
           series: SERIES_BY_KEY[c.series] ? c.series : 'other',
           venue: clip(c.venue, 40),
           form: FORM_BY_KEY[c.form] ? c.form : 'g',
+          abroad: c.abroad === true,
         });
       }
     }
@@ -107,10 +127,12 @@
       if (!ev) { missing++; continue; }
       items.push({ ...ev, form, custom: false });
     }
-    for (const c of data.customs) items.push({ ...c, id: c.uid, custom: true });
+    for (const c of data.customs) items.push(customEvent(c));
     items.sort(byDate);
     return { items, missing };
   }
+  /** 自分で追加したイベントを、カタログのイベントと同じ形にする */
+  const customEvent = (c) => ({ ...c, id: c.uid, custom: true, pref: c.abroad ? '海外' : '' });
   const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.title.localeCompare(b.title, 'ja'));
   const countOf = (data) => Object.keys(data.picks).length + data.customs.length;
 
@@ -156,7 +178,7 @@
       .map(([id, form]) => (form === 'g' ? id : id + '.' + form));
     if (p.length) obj.p = p.join(',');
     if (data.customs.length) {
-      obj.x = data.customs.map((c) => [c.date.slice(5, 7) + c.date.slice(8, 10), c.title, c.series, c.venue || '', c.form]);
+      obj.x = data.customs.map((c) => [c.date.slice(5, 7) + c.date.slice(8, 10), c.title, c.series, c.venue || '', c.form, ...(c.abroad ? [1] : [])]);
     }
     const raw = new TextEncoder().encode(JSON.stringify(obj));
     if (typeof CompressionStream === 'function') {
@@ -186,8 +208,8 @@
       }
     }
     const customs = Array.isArray(obj.x)
-      ? obj.x.filter(Array.isArray).map(([md, title, series, venue, form]) => ({
-          date: `${YEAR}-${String(md).slice(0, 2)}-${String(md).slice(2, 4)}`, title, series, venue, form,
+      ? obj.x.filter(Array.isArray).map(([md, title, series, venue, form, abroad]) => ({
+          date: `${YEAR}-${String(md).slice(0, 2)}-${String(md).slice(2, 4)}`, title, series, venue, form, abroad: abroad === 1,
         }))
       : [];
     return sanitize({ name: obj.n, comment: obj.c, picks, customs });
@@ -242,6 +264,7 @@
       seriesCount.set(it.series, (seriesCount.get(it.series) || 0) + 1);
       monthCount[+it.date.slice(5, 7)]++;
     }
+    const abroadTrips = items.filter((it) => it.abroad && it.form === 'g').length;
     const activeMonths = monthCount.filter((n) => n > 0).length;
     const peak = Math.max(...monthCount);
     const peakMonths = monthCount.map((n, m) => (n === peak ? m : 0)).filter(Boolean);
@@ -249,6 +272,7 @@
 
     const stats = [
       ...FORMS.filter((f) => formCount[f.key]).map((f) => [f.label, formCount[f.key], '回']),
+      ...(abroadTrips ? [['海外遠征', abroadTrips, '回']] : []),
       ['参加した月', activeMonths, '/12'],
       ['いちばん通った月', peakMonths.slice(0, 2).map((m) => m + '月').join('・') + (peakMonths.length > 2 ? ' ほか' : ''), `${peakMonths.length > 1 ? '各' : ''}${peak}回`, true],
     ];
@@ -306,16 +330,76 @@
 
   /* ---------- 編集モード ---------- */
 
-  function renderChips() {
-    const counts = new Map();
-    for (const ev of catalog) counts.set(ev.series, (counts.get(ev.series) || 0) + 1);
-    for (const c of state.customs) counts.set(c.series, (counts.get(c.series) || 0) + 1);
-    const list = [{ key: 'all', short: 'すべて' }, ...SERIES.filter((s) => counts.has(s.key))];
-    if (ui.series !== 'all' && !counts.has(ui.series)) ui.series = 'all';
-    $('#series-chips').innerHTML = list.map((s) => `
-      <button type="button" class="chip" data-series="${s.key}" aria-pressed="${ui.series === s.key}"
-        ${s.color ? `style="--c:${s.color}"` : ''}>${s.color ? '<i></i>' : ''}${esc(s.short)}</button>`).join('');
+  const isCastEvent = (ev) => ev.series === 'cast';
+  /** そのイベントに出るキャスト名 (自分で追加したものはイベント名から拾う) */
+  function castNamesOf(ev) {
+    if (ev.cast) return ev.cast.split('・');
+    return ev.custom ? Object.keys(CAST_GROUP_OF).filter((n) => ev.title.includes(n)) : [];
   }
+  function allEvents() {
+    return [
+      ...catalog.map((ev) => ({ ...ev, custom: false })),
+      ...state.customs.map(customEvent),
+    ];
+  }
+  const chipHTML = (attr, key, label, pressed, { color, count } = {}) => `
+    <button type="button" class="chip" ${attr}="${esc(key)}" aria-pressed="${pressed}"${color ? ` style="--c:${color}"` : ''}>${
+      color ? '<i></i>' : ''}${esc(label)}${count ? `<small>${count}</small>` : ''}</button>`;
+
+  /** 絞り込みUI: 「シリーズ / キャスト個人」の切り替えと、その中のチップ */
+  function renderFilters() {
+    const all = allEvents();
+    const castEvents = all.filter(isCastEvent);
+    const seriesCount = new Map();
+    for (const ev of all) seriesCount.set(ev.series, (seriesCount.get(ev.series) || 0) + 1);
+    const groupCount = new Map();
+    const nameCount = new Map();
+    for (const ev of castEvents) {
+      const names = castNamesOf(ev);
+      for (const n of names) nameCount.set(n, (nameCount.get(n) || 0) + 1);
+      for (const g of new Set(names.map((n) => CAST_GROUP_OF[n]))) groupCount.set(g, (groupCount.get(g) || 0) + 1);
+    }
+
+    // 件数がなくなった選択は「すべて」に戻す
+    if (ui.series !== 'all' && (ui.series === 'cast' || !seriesCount.has(ui.series))) ui.series = 'all';
+    if (ui.castGroup !== 'all' && !groupCount.has(ui.castGroup)) { ui.castGroup = 'all'; ui.castName = ''; }
+    if (ui.castName && !nameCount.has(ui.castName)) ui.castName = '';
+
+    const segs = [
+      { key: 'series', label: 'シリーズのイベント', n: all.length - castEvents.length },
+      { key: 'cast', label: 'キャスト個人のイベント', n: castEvents.length },
+    ];
+    $('#seg-tabs').innerHTML = segs.map((g) => `
+      <button type="button" class="seg-tab" data-seg="${g.key}" aria-pressed="${ui.seg === g.key}">${g.label}<small>${g.n}</small></button>`).join('');
+
+    const chips = $('#series-chips');
+    const nameBox = $('#cast-chips');
+    if (ui.seg === 'series') {
+      chips.setAttribute('aria-label', 'シリーズで絞り込み');
+      chips.innerHTML = chipHTML('data-series', 'all', 'すべて', ui.series === 'all')
+        + SERIES.filter((x) => x.key !== 'cast' && seriesCount.has(x.key))
+          .map((x) => chipHTML('data-series', x.key, x.short, ui.series === x.key, { color: x.color })).join('');
+      nameBox.hidden = true;
+    } else {
+      chips.setAttribute('aria-label', 'キャストの所属グループで絞り込み');
+      chips.innerHTML = chipHTML('data-cgroup', 'all', 'すべて', ui.castGroup === 'all')
+        + CAST_GROUPS.filter((g) => groupCount.has(g.key))
+          .map((g) => chipHTML('data-cgroup', g.key, SERIES_BY_KEY[g.key].short, ui.castGroup === g.key, { color: SERIES_BY_KEY[g.key].color })).join('');
+      const group = CAST_GROUPS.find((g) => g.key === ui.castGroup);
+      nameBox.hidden = !group;
+      if (group) {
+        nameBox.innerHTML = chipHTML('data-cname', '', '全員', !ui.castName)
+          + group.names.filter((n) => nameCount.has(n))
+            .map((n) => chipHTML('data-cname', n, n, ui.castName === n, { count: nameCount.get(n) })).join('');
+      }
+    }
+    $('#region-seg').innerHTML = REGIONS.map((r) => `
+      <button type="button" data-region="${r.key}" aria-pressed="${ui.region === r.key}">${r.label}</button>`).join('');
+
+    // 検索中・「選択済みだけ」のときは全イベントが対象になるので、チップは効いていないことを見た目で示す
+    $('#filters').classList.toggle('is-bypassed', isBypassed());
+  }
+  const isBypassed = () => ui.query.trim() !== '' || ui.only;
 
   function formSwitch(id, form) {
     return `<span class="seg" role="group" aria-label="参加のしかた">
@@ -348,27 +432,32 @@
 
   function visibleEvents() {
     const q = ui.query.trim().toLowerCase();
-    const all = [
-      ...catalog.map((ev) => ({ ...ev, custom: false })),
-      ...state.customs.map((c) => ({ ...c, id: c.uid, custom: true })),
-    ];
-    return all.filter((ev) => {
-      if (ui.series !== 'all' && ev.series !== ui.series) return false;
+    const bypass = isBypassed();
+    return allEvents().filter((ev) => {
       if (ui.only && !ev.custom && !(ev.id in state.picks)) return false;
+      if (ui.region !== 'all' && (ui.region === 'abroad') !== !!ev.abroad) return false;
       if (q) {
         const hay = [ev.title, ev.venue, ev.pref, ev.cast, (SERIES_BY_KEY[ev.series] || {}).label].filter(Boolean).join(' ').toLowerCase();
         if (!hay.includes(q)) return false;
       }
-      return true;
+      if (bypass) return true;
+      if (ui.seg === 'cast') {
+        if (!isCastEvent(ev)) return false;
+        if (ui.castGroup === 'all') return true;
+        const names = castNamesOf(ev);
+        return ui.castName ? names.includes(ui.castName) : names.some((n) => CAST_GROUP_OF[n] === ui.castGroup);
+      }
+      if (isCastEvent(ev)) return false;
+      return ui.series === 'all' || ev.series === ui.series;
     }).sort(byDate);
   }
 
   function renderCatalog() {
     const list = visibleEvents();
     const box = $('#catalog');
-    $('#list-note').textContent = catalog.length
-      ? `${list.length}件を表示中。1公演ごとにチェックできます。`
-      : '';
+    $('#list-note').textContent = !catalog.length ? ''
+      : isBypassed() ? `すべてのイベントから ${list.length}件を表示中。`
+      : `${list.length}件を表示中。1公演ごとにチェックできます。`;
     if (!list.length) {
       box.innerHTML = `<div class="card empty"><p class="empty-title">該当するイベントがありません</p>
         <p>条件を変えるか、「リストにないイベントを追加する」から自分で追加できます。</p></div>`;
@@ -391,7 +480,7 @@
   function refreshRow(id) {
     const li = $(`#catalog .ev[data-id="${CSS.escape(id)}"]`);
     if (!li) return;
-    const ev = catalogById.get(id) || state.customs.map((c) => ({ ...c, id: c.uid, custom: true })).find((c) => c.id === id);
+    const ev = catalogById.get(id) || state.customs.map(customEvent).find((c) => c.id === id);
     if (!ev) { li.remove(); return; }
     if (ui.only && !ev.custom && !(id in state.picks)) { renderCatalog(); return; }
     const tmp = document.createElement('ul');
@@ -502,24 +591,48 @@
         series: SERIES_BY_KEY[fd.get('series')] ? fd.get('series') : 'other',
         venue: clip(fd.get('venue'), 40),
         form: FORM_BY_KEY[fd.get('form')] ? fd.get('form') : 'g',
+        abroad: fd.get('region') === 'abroad',
       });
       form.elements.title.value = '';
       form.elements.venue.value = '';
-      renderChips();
+      // 追加したイベントが見える側に切り替える
+      ui.seg = fd.get('series') === 'cast' ? 'cast' : 'series';
+      ui.series = 'all';
+      ui.castGroup = 'all';
+      ui.castName = '';
+      ui.region = 'all';
+      renderFilters();
       renderCatalog();
       onChanged();
       toast('追加しました');
     });
 
-    $('#series-chips').addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-series]');
+    $('#filters').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-seg], [data-series], [data-cgroup], [data-cname], [data-region]');
       if (!btn) return;
-      ui.series = btn.dataset.series;
-      renderChips();
+      const d = btn.dataset;
+      if ('region' in d) { // 開催地は検索や「選択済みだけ」と併用できる
+        ui.region = d.region;
+        renderFilters();
+        renderCatalog();
+        return;
+      }
+      if ('seg' in d) ui.seg = d.seg;
+      else if ('series' in d) ui.series = d.series;
+      else if ('cgroup' in d) { ui.castGroup = d.cgroup; ui.castName = ''; }
+      else ui.castName = d.cname;
+      // チップを押したら、検索や「選択済みだけ」は解除してその絞り込みを見せる
+      if (isBypassed()) {
+        ui.query = '';
+        ui.only = false;
+        $('#f-search').value = '';
+        $('#f-only').checked = false;
+      }
+      renderFilters();
       renderCatalog();
     });
-    $('#f-search').addEventListener('input', (e) => { ui.query = e.target.value; renderCatalog(); });
-    $('#f-only').addEventListener('change', (e) => { ui.only = e.target.checked; renderCatalog(); });
+    $('#f-search').addEventListener('input', (e) => { ui.query = e.target.value; renderFilters(); renderCatalog(); });
+    $('#f-only').addEventListener('change', (e) => { ui.only = e.target.checked; renderFilters(); renderCatalog(); });
 
     const box = $('#catalog');
     box.addEventListener('change', (e) => {
@@ -543,7 +656,7 @@
       const del = e.target.closest('[data-del]');
       if (del) {
         state.customs = state.customs.filter((c) => c.uid !== del.dataset.del);
-        renderChips();
+        renderFilters();
         renderCatalog();
         onChanged();
       }
@@ -560,12 +673,12 @@
       applyData({});
       $('#f-name').value = '';
       $('#f-comment').value = '';
-      renderChips();
+      renderFilters();
       renderCatalog();
       onChanged();
     });
 
-    renderChips();
+    renderFilters();
     renderCatalog();
     refreshCounts();
     $('#edit').hidden = false;
@@ -605,6 +718,7 @@
       const res = await fetch(new URL(`data/events-${YEAR}.json`, ROOT));
       if (res.ok) catalog = (await res.json()).events || [];
     } catch { /* カタログなしでも手入力で使える */ }
+    for (const ev of catalog) ev.abroad = !!ev.pref && !JP_PREFS.has(ev.pref);
     catalogById = new Map(catalog.map((ev) => [ev.id, ev]));
 
     const token = shareToken();

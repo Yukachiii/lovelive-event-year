@@ -174,6 +174,16 @@ input::placeholder { color: #a9a6bd; }
 .tab-count { display: inline-block; min-width: 22px; margin-left: 4px; padding: 0 6px; border-radius: 999px; background: var(--brand); color: #fff; font-size: 12px; line-height: 20px; }
 
 /* ---------- フィルター ---------- */
+.seg-tabs { display: grid; grid-template-columns: 1fr 1fr; margin-bottom: 10px; border-bottom: 2px solid var(--line); }
+.seg-tab {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px 6px;
+  min-height: 46px; margin-bottom: -2px; padding: 6px 4px;
+  border: 0; border-bottom: 3px solid transparent; background: none;
+  font-family: var(--font-round); font-weight: 800; font-size: 14px; line-height: 1.3; color: var(--ink-2);
+}
+.seg-tab small { padding: 0 7px; border-radius: 999px; background: #e7e3f3; font-size: 11px; line-height: 18px; color: var(--ink-2); }
+.seg-tab[aria-pressed="true"] { border-bottom-color: var(--brand); color: var(--ink); }
+.seg-tab[aria-pressed="true"] small { background: var(--brand); color: #fff; }
 .chips { display: flex; gap: 6px; overflow-x: auto; padding: 2px 14px 8px; margin: 0 -14px; scrollbar-width: none; }
 .chips::-webkit-scrollbar { display: none; }
 .chip {
@@ -192,9 +202,14 @@ input::placeholder { color: #a9a6bd; }
 }
 .chip i { width: 9px; height: 9px; border-radius: 50%; background: var(--c); }
 .chip[aria-pressed="true"] { background: var(--night); border-color: var(--night); color: #fff; }
-.filter-row { display: flex; gap: 10px; align-items: center; margin-top: 4px; }
-.filter-row input[type="search"] { flex: 1; min-width: 0; }
-.check-inline { flex: none; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.chip small { font-size: 11px; font-weight: 700; color: var(--ink-3); }
+.chip[aria-pressed="true"] small { color: #c9c4ee; }
+.chips-wrap { flex-wrap: wrap; overflow: visible; margin: 0 0 8px; padding: 10px; border-radius: 14px; background: #ece8f6; }
+.chips-wrap .chip { min-height: 34px; padding: 3px 12px; }
+.filters.is-bypassed .chips, .filters.is-bypassed .seg-tabs { opacity: .45; }
+.filter-row { display: flex; gap: 8px; align-items: center; margin: 2px 0 10px; }
+.filter-label { font-size: 12px; font-weight: 700; color: var(--ink-2); }
+.check-inline { flex: none; margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
 .check-inline input { width: 18px; height: 18px; accent-color: var(--brand); }
 
 /* ---------- 追加フォーム ---------- */
@@ -250,6 +265,8 @@ input::placeholder { color: #a9a6bd; }
   min-width: 52px; min-height: 32px; padding: 2px 12px; border: 0; border-radius: 999px; background: transparent;
   font-family: var(--font-round); font-weight: 700; font-size: 13px; color: var(--ink-2);
 }
+#region-seg { background: #e7e3f3; }
+#region-seg button[aria-pressed="true"] { color: var(--ink); }
 .seg button[aria-pressed="true"] { background: #fff; color: var(--brand-ink); box-shadow: 0 1px 3px rgba(27, 22, 66, .16); }
 
 .empty { text-align: center; padding: 30px 18px; color: var(--ink-2); font-size: 14px; }
