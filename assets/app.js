@@ -819,7 +819,8 @@
     const token = await encodeShare(state);
     const url = new URL(sharePath(n), ROOT).href + '#d=' + token;
     const title = `${state.name ? state.name + 'さんは' : ''}${YEAR}年、${n}イベントに参加しました`;
-    const text = `${YEAR}年はラブライブ!関連のイベントに ${n} 回参加しました!`;
+    // なまえが入っていれば、投稿の文にも入れる (本人の投稿になるので「さん」は付けない)
+    const text = `${state.name ? `${state.name}の${YEAR}年は、` : `${YEAR}年は`}ラブライブ!関連のイベントに ${n} 回参加しました!`;
 
     $('#share-url').value = url;
     $('#share-og').src = new URL(ogImagePath(n), ROOT).href;
