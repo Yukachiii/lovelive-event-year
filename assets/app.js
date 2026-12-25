@@ -31,6 +31,7 @@
     { key: 'nijigasaki', names: ['大西亜玖璃', '相良茉優', '前田佳織里', '久保田未夢', '村上奈津実', '鬼頭明里', '楠木ともり', '指出毬亜', '田中ちえ美', '小泉萌香', '内田秀', '法元明菜', '矢野妃菜喜', '林鼓子'] },
     { key: 'liella',     names: ['伊達さゆり', 'Liyuu', '岬なこ', 'ペイトン尚未', '青山なぎさ', '鈴原希実', '薮島朱音', '大熊和奏', '絵森彩', '結那', '坂倉花'] },
     { key: 'hasunosora', names: ['楡井希実', '野中ここな', '佐々木琴子', '花宮初奈', '月音こな', '菅叶和', '進藤あまね', '来栖りん', '櫻井陽菜', '葉山風花'] },
+    { key: 'ikizurai',   names: ['遠藤璃菜', '小戸森穂花', '涼ノ瀬葵音'] },
   ];
   const CAST_GROUP_OF = Object.fromEntries(CAST_GROUPS.flatMap((g) => g.names.map((n) => [n, g.key])));
 
@@ -49,6 +50,8 @@
     { key: 'event', label: 'イベント・トーク' },
     { key: 'fes', label: 'フェス出演' },
     { key: 'stage', label: '舞台・ミュージカル' },
+    { key: 'greeting', label: '舞台挨拶' },
+    { key: 'release', label: 'リリイベ・お渡し会' },
   ];
 
   const FORMS = [
