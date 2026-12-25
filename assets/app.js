@@ -43,6 +43,14 @@
     { key: 'abroad', label: '海外' },
   ];
 
+  const KINDS = [
+    { key: 'live', label: 'ライブ' },
+    { key: 'fanmeeting', label: 'ファンミーティング' },
+    { key: 'event', label: 'イベント・トーク' },
+    { key: 'fes', label: 'フェス出演' },
+    { key: 'stage', label: '舞台・ミュージカル' },
+  ];
+
   const FORMS = [
     { key: 'g', label: '現地' },
     { key: 'l', label: 'LV' },
@@ -62,7 +70,10 @@
   let catalog = [];               // [{id,date,title,series,kind,venue,pref,cast}]
   let catalogById = new Map();
   const state = { name: '', comment: '', picks: {}, customs: [] };
-  const ui = { seg: 'series', series: 'all', castGroup: 'all', castName: '', region: 'all', query: '', only: false };
+  const ui = {
+    seg: 'series', series: 'all', castGroup: 'all', castName: '', region: 'all', query: '', only: false,
+    f: {}, // くわしい絞り込み (FACETS の key → 選択中の値。チップは Set、プルダウンは文字列)
+  };
 
   function loadState() {
     try {
@@ -398,6 +409,7 @@
 
     // 検索中・「選択済みだけ」のときは全イベントが対象になるので、チップは効いていないことを見た目で示す
     $('#filters').classList.toggle('is-bypassed', isBypassed());
+    renderMore();
   }
   const isBypassed = () => ui.query.trim() !== '' || ui.only;
 
@@ -430,26 +442,117 @@
     </li>`;
   }
 
-  function visibleEvents() {
+  /* ----- くわしい絞り込み -----
+     条件どうしは AND、同じ条件の中のチップは OR。各条件の選択肢と件数は
+     「ほかの条件を満たすイベント」から数えるので、選ぶほど候補が絞られていく。 */
+  const monthOf = (ev) => String(+ev.date.slice(5, 7));
+  const wdayOf = (ev) => String(new Date(YEAR, +ev.date.slice(5, 7) - 1, +ev.date.slice(8, 10)).getDay());
+  const FACETS = [
+    { key: 'kind', label: '種類', valueOf: (ev) => ev.kind, options: KINDS.map((k) => [k.key, k.label]) },
+    { key: 'month', label: '月', valueOf: monthOf, options: Array.from({ length: 12 }, (_, i) => [String(i + 1), `${i + 1}月`]) },
+    { key: 'wday', label: '曜日', valueOf: wdayOf, options: [1, 2, 3, 4, 5, 6, 0].map((w) => [String(w), WEEK[w]]) },
+    { key: 'slot', label: '公演回 (1日に複数回あるもの)', valueOf: (ev) => (ev.slot ? String(Math.min(ev.slot, 3)) : undefined),
+      options: [['1', '昼・1回目'], ['2', '夜・2回目'], ['3', '3回目〜']] },
+    { key: 'pref', label: '都道府県・国', valueOf: (ev) => ev.pref || undefined,
+      sort: (a, b) => JP_PREFS.has(b.value) - JP_PREFS.has(a.value) || b.n - a.n || a.value.localeCompare(b.value, 'ja') },
+    { key: 'tour', label: '公演・ツアー名', select: true, valueOf: (ev) => ev.tour, text: tourLabel, sort: (a, b) => (a.first < b.first ? -1 : 1) },
+    { key: 'venue', label: '会場', select: true, valueOf: (ev) => ev.venue || undefined, sort: (a, b) => a.value.localeCompare(b.value, 'ja') },
+    { key: 'date', label: '日付', select: true, valueOf: (ev) => ev.date,
+      text: (v) => { const d = fmtDate(v); return `${d.text}(${d.week})`; }, sort: (a, b) => (a.value < b.value ? -1 : 1) },
+  ];
+  function resetFacets() {
+    for (const f of FACETS) ui.f[f.key] = f.select ? '' : new Set();
+  }
+  resetFacets();
+  const facetActive = (f) => (f.select ? ui.f[f.key] !== '' : ui.f[f.key].size > 0);
+
+  /** プルダウン用に、長い正式名称の頭を「蓮ノ空:」のような短い表記にする */
+  function tourLabel(tour, ev) {
+    const short = tour.replace(/^(ラブライブ!(虹ヶ咲学園スクールアイドル同好会|蓮ノ空女学院スクールアイドルクラブ|スーパースター!!|シリーズ15周年記念公演|シリーズ)|LoveLive! Series 15th Anniversary) ?/, '');
+    return short === tour ? tour : `${(SERIES_BY_KEY[ev.series] || SERIES_BY_KEY.other).short}:${short}`;
+  }
+
+  /** タブ・チップ・検索・「選択済みだけ」 */
+  function passBase(ev) {
+    if (ui.only && !ev.custom && !(ev.id in state.picks)) return false;
     const q = ui.query.trim().toLowerCase();
-    const bypass = isBypassed();
-    return allEvents().filter((ev) => {
-      if (ui.only && !ev.custom && !(ev.id in state.picks)) return false;
-      if (ui.region !== 'all' && (ui.region === 'abroad') !== !!ev.abroad) return false;
-      if (q) {
-        const hay = [ev.title, ev.venue, ev.pref, ev.cast, (SERIES_BY_KEY[ev.series] || {}).label].filter(Boolean).join(' ').toLowerCase();
-        if (!hay.includes(q)) return false;
+    if (q) {
+      const hay = [ev.title, ev.venue, ev.pref, ev.cast, (SERIES_BY_KEY[ev.series] || {}).label].filter(Boolean).join(' ').toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    if (isBypassed()) return true;
+    if (ui.seg === 'cast') {
+      if (!isCastEvent(ev)) return false;
+      if (ui.castGroup === 'all') return true;
+      const names = castNamesOf(ev);
+      return ui.castName ? names.includes(ui.castName) : names.some((n) => CAST_GROUP_OF[n] === ui.castGroup);
+    }
+    if (isCastEvent(ev)) return false;
+    return ui.series === 'all' || ev.series === ui.series;
+  }
+  /** except に指定した条件だけを無視して判定する (その条件の選択肢を数えるため) */
+  function matches(ev, except) {
+    if (!passBase(ev)) return false;
+    if (ui.region !== 'all' && (ui.region === 'abroad') !== !!ev.abroad) return false;
+    for (const f of FACETS) {
+      if (f.key === except || !facetActive(f)) continue;
+      const v = f.valueOf(ev);
+      if (f.select ? v !== ui.f[f.key] : !ui.f[f.key].has(v)) return false;
+    }
+    return true;
+  }
+  function visibleEvents() {
+    return allEvents().filter((ev) => matches(ev)).sort(byDate);
+  }
+
+  function renderMore() {
+    const all = allEvents();
+    const html = FACETS.map((f) => {
+      const found = new Map(); // value → { value, n, first, ev }
+      for (const ev of all) {
+        const v = f.valueOf(ev);
+        if (v === undefined || !matches(ev, f.key)) continue;
+        const o = found.get(v) || { value: v, n: 0, first: ev.date, ev };
+        o.n++;
+        if (ev.date < o.first) o.first = ev.date;
+        found.set(v, o);
       }
-      if (bypass) return true;
-      if (ui.seg === 'cast') {
-        if (!isCastEvent(ev)) return false;
-        if (ui.castGroup === 'all') return true;
-        const names = castNamesOf(ev);
-        return ui.castName ? names.includes(ui.castName) : names.some((n) => CAST_GROUP_OF[n] === ui.castGroup);
+      const selected = (v) => (f.select ? ui.f[f.key] === v : ui.f[f.key].has(v));
+      let opts;
+      if (f.options) {
+        opts = f.options.map(([value, text]) => ({ value, text, n: (found.get(value) || {}).n || 0 }));
+      } else {
+        const chosen = f.select ? [ui.f[f.key]].filter(Boolean) : [...ui.f[f.key]];
+        for (const v of chosen) if (!found.has(v)) found.set(v, { value: v, n: 0, first: '', ev: all.find((ev) => f.valueOf(ev) === v) || {} });
+        opts = [...found.values()].sort(f.sort).map((o) => ({ ...o, text: f.text ? f.text(o.value, o.ev) : o.value }));
       }
-      if (isCastEvent(ev)) return false;
-      return ui.series === 'all' || ev.series === ui.series;
-    }).sort(byDate);
+      if (f.select) {
+        return `<label class="field facet">
+          <span class="field-label">${esc(f.label)}</span>
+          <select data-facet="${f.key}">
+            <option value="">指定なし(候補 ${opts.length}件)</option>
+            ${opts.map((o) => `<option value="${esc(o.value)}"${selected(o.value) ? ' selected' : ''}>${esc(o.text)}(${o.n})</option>`).join('')}
+          </select>
+        </label>`;
+      }
+      return `<div class="facet" role="group" aria-label="${esc(f.label)}">
+        <span class="field-label">${esc(f.label)}</span>
+        <div class="chips chips-facet">
+          ${opts.map((o) => `<button type="button" class="chip" data-facet="${f.key}" data-value="${esc(o.value)}" aria-pressed="${selected(o.value)}"${
+            !o.n && !selected(o.value) ? ' disabled' : ''}>${esc(o.text)}<small>${o.n}</small></button>`).join('')}
+        </div>
+      </div>`;
+    }).join('');
+    const active = FACETS.filter(facetActive).length;
+    const hits = all.filter((ev) => matches(ev)).length;
+    // パネルが長いので、いま何件まで絞れているかをパネルの中にも出す
+    $('#more-body').innerHTML = html + `<p class="more-result"><span><b>${hits}</b>件が該当</span>${
+      active ? '<button type="button" class="linklike" data-clear>くわしい条件をクリア</button>' : ''}</p>`;
+
+    const badge = $('#more-count');
+    badge.textContent = active;
+    badge.hidden = !active;
+    $('#btn-clear').hidden = !active && ui.region === 'all';
   }
 
   function renderCatalog() {
@@ -601,6 +704,7 @@
       ui.castGroup = 'all';
       ui.castName = '';
       ui.region = 'all';
+      resetFacets();
       renderFilters();
       renderCatalog();
       onChanged();
@@ -615,6 +719,7 @@
         ui.region = d.region;
         renderFilters();
         renderCatalog();
+        $(`#region-seg [data-region="${ui.region}"]`)?.focus();
         return;
       }
       if ('seg' in d) ui.seg = d.seg;
@@ -633,6 +738,36 @@
     });
     $('#f-search').addEventListener('input', (e) => { ui.query = e.target.value; renderFilters(); renderCatalog(); });
     $('#f-only').addEventListener('change', (e) => { ui.only = e.target.checked; renderFilters(); renderCatalog(); });
+
+    const applyFacets = (focusSel) => {
+      renderFilters();
+      renderCatalog();
+      if (focusSel) $(focusSel)?.focus();
+    };
+    $('#more-body').addEventListener('click', (e) => {
+      if (e.target.closest('[data-clear]')) {
+        resetFacets();
+        applyFacets('#more-box summary');
+        return;
+      }
+      const btn = e.target.closest('button[data-facet]');
+      if (!btn) return;
+      const { facet, value } = btn.dataset;
+      const set = ui.f[facet];
+      if (set.has(value)) set.delete(value); else set.add(value);
+      applyFacets(`#more-body button[data-facet="${facet}"][data-value="${CSS.escape(value)}"]`);
+    });
+    $('#more-body').addEventListener('change', (e) => {
+      const sel = e.target.closest('select[data-facet]');
+      if (!sel) return;
+      ui.f[sel.dataset.facet] = sel.value;
+      applyFacets(`#more-body select[data-facet="${sel.dataset.facet}"]`);
+    });
+    $('#btn-clear').addEventListener('click', () => {
+      resetFacets();
+      ui.region = 'all';
+      applyFacets();
+    });
 
     const box = $('#catalog');
     box.addEventListener('change', (e) => {

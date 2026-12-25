@@ -69,6 +69,10 @@
           <label class="check-inline"><input id="f-only" type="checkbox"> 選択済みだけ</label>
         </div>
         <input id="f-search" type="search" placeholder="イベント名・会場・キャスト名で検索" aria-label="イベントを検索">
+        <details class="card more" id="more-box">
+          <summary>くわしく絞り込む<span class="more-count" id="more-count" hidden></span><small>種類・月・曜日・地域・会場・公演名・日付・昼夜</small></summary>
+          <div class="more-body" id="more-body"></div>
+        </details>
       </div>
 
       <details class="card add" id="add-box">
@@ -102,7 +106,7 @@
         </form>
       </details>
 
-      <p class="list-note" id="list-note"></p>
+      <p class="list-note"><span id="list-note"></span> <button class="linklike" id="btn-clear" type="button" hidden>絞り込みをクリア</button></p>
       <div id="catalog" class="catalog" aria-live="polite"></div>
     </section>
 
