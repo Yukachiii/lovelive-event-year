@@ -473,8 +473,10 @@
     const venueHTML = venues.length > 1 ? `${esc(venues[0])} ほか全${venues.length}会場` : venueText(first);
     const open = openRow === g.key;
     return `<li class="ev${attended.length ? ' is-picked' : ''}${open ? ' is-open' : ''}" data-row="${esc(g.key)}">
+      <div class="ev-head">
+      <button type="button" class="ev-check-btn" data-check aria-label="${
+        attended.length ? (g.custom ? 'このイベントを削除する' : '参加を取り消す') : 'この公演を選ぶ'}"><span class="ev-check${attended.length ? ' is-on' : ''}"></span></button>
       <button type="button" class="ev-main" data-open="${esc(g.key)}" aria-expanded="${open}">
-        <span class="ev-check${attended.length ? ' is-on' : ''}" aria-hidden="true"></span>
         <span class="ev-date${multiDay ? '' : d.w === 0 ? ' is-sun' : d.w === 6 ? ' is-sat' : ''}"><b>${d.text}</b><small>${multiDay ? `〜${fmtDate(last.date).text}` : d.week}</small></span>
         <span class="ev-body">
           <span class="ev-title">${esc(g.title)}</span>
@@ -484,6 +486,7 @@
             attended.map((ev) => `<span class="att form form-${pickedForm(ev)}">${perfName(ev) ? `${esc(perfName(ev))}・` : ''}${FORM_BY_KEY[pickedForm(ev)].label}</span>`).join('')}</span>
         </span>
       </button>
+      </div>
       ${open ? panelHTML(g) : ''}
     </li>`;
   }
@@ -705,6 +708,25 @@
     if (openRow) $(`#catalog .ev[data-row="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
   }
 
+  /** チェックを押したとき: 選択済みならその公演の参加をまとめて取り消す。未選択なら行を開く */
+  function onCheck(key) {
+    const custom = state.customs.find((c) => c.uid === key);
+    const attended = custom ? [] : (tourEvents.get(key) || []).filter((ev) => ev.id in state.picks);
+    if (!custom && !attended.length) { toggleRow(key); return; }
+    if (custom) {
+      // 自分で入力した内容が消えるので、これだけは確認する
+      if (!confirm(`「${custom.title}」を削除します。よろしいですか?`)) return;
+      state.customs = state.customs.filter((c) => c !== custom);
+    } else {
+      for (const ev of attended) delete state.picks[ev.id];
+    }
+    if (openRow === key) { openRow = null; draft = { ids: new Set(), form: '' }; }
+    if (custom) { renderFilters(); renderCatalog({ keep: true }); }
+    else refreshRow(key, '[data-check]');
+    onChanged();
+    toast(custom ? '削除しました' : '参加を取り消しました');
+  }
+
   /** 「どの回」と「参加のしかた」が両方そろったら反映して行を閉じる */
   function commitDraft(key, focusSel) {
     if (!draft.ids.size || !draft.form) { refreshRow(key, focusSel); return; }
@@ -915,6 +937,8 @@
       } else if (form) {
         draft.form = form.dataset.pickform;
         commitDraft(key, `[data-pickform="${form.dataset.pickform}"]`);
+      } else if (e.target.closest('[data-check]')) {
+        onCheck(key);
       } else if (e.target.closest('[data-open]')) {
         toggleRow(key);
       }
