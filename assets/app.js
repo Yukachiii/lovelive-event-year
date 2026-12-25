@@ -19,7 +19,7 @@
     { key: 'hasunosora', label: '蓮ノ空',           short: '蓮ノ空',       color: '#fb8a9b' },
     { key: 'ikizurai',   label: 'イキヅライブ!',   short: 'イキヅライブ!', color: '#1fa7a0' },
     { key: 'musical',    label: 'ミュージカル',     short: 'ミュージカル', color: '#b8860b' },
-    { key: 'cast',       label: 'キャスト個人',     short: 'キャスト',     color: '#5b6b7f' },
+    { key: 'cast',       label: 'キャスト・ユニット', short: 'キャスト',     color: '#5b6b7f' },
     { key: 'other',      label: 'そのほか',         short: 'そのほか',     color: '#8a8f98' },
   ];
   const SERIES_BY_KEY = Object.fromEntries(SERIES.map((s) => [s.key, s]));
@@ -27,11 +27,11 @@
   // キャスト個人のイベントを「グループ → 名前」で絞り込むための対応表
   const CAST_GROUPS = [
     { key: 'muse',       names: ['新田恵海', '南條愛乃', '内田彩', '三森すずこ', '徳井青空', '飯田里穂', 'Pile', '楠田亜衣奈', '久保ユリカ'] },
-    { key: 'aqours',     names: ['伊波杏樹', '逢田梨香子', '諏訪ななか', '小宮有紗', '斉藤朱夏', '小林愛香', '高槻かなこ', '鈴木愛奈', '降幡愛'] },
+    { key: 'aqours',     names: ['伊波杏樹', '逢田梨香子', '諏訪ななか', '小宮有紗', '斉藤朱夏', '小林愛香', '高槻かなこ', '鈴木愛奈', '降幡愛', '田野アサミ', '佐藤日向'] },
     { key: 'nijigasaki', names: ['大西亜玖璃', '相良茉優', '前田佳織里', '久保田未夢', '村上奈津実', '鬼頭明里', '楠木ともり', '指出毬亜', '田中ちえ美', '小泉萌香', '内田秀', '法元明菜', '矢野妃菜喜', '林鼓子'] },
-    { key: 'liella',     names: ['伊達さゆり', 'Liyuu', '岬なこ', 'ペイトン尚未', '青山なぎさ', '鈴原希実', '薮島朱音', '大熊和奏', '絵森彩', '結那', '坂倉花'] },
-    { key: 'hasunosora', names: ['楡井希実', '野中ここな', '佐々木琴子', '花宮初奈', '月音こな', '菅叶和', '進藤あまね', '来栖りん', '櫻井陽菜', '葉山風花'] },
-    { key: 'ikizurai',   names: ['遠藤璃菜', '小戸森穂花', '涼ノ瀬葵音'] },
+    { key: 'liella',     names: ['伊達さゆり', 'Liyuu', '岬なこ', 'ペイトン尚未', '青山なぎさ', '鈴原希実', '薮島朱音', '大熊和奏', '絵森彩', '結那', '坂倉花', '結木ゆな', '吉武千颯'] },
+    { key: 'hasunosora', names: ['楡井希実', '野中ここな', '佐々木琴子', '花宮初奈', '月音こな', '菅叶和', '進藤あまね', '来栖りん', '櫻井陽菜', '葉山風花', '三宅美羽', '星宮じゅりあ', '朝陽花菜', '湯浅かなえ'] },
+    { key: 'ikizurai',   names: ['綾咲穂音', '遠藤璃菜', '宮野芹', '藤野こころ', '坂野愛羽', '瀬古梨愛', '奥村優季', '天沢朱音', '小戸森穂花', '涼ノ瀬葵音'] },
   ];
   const CAST_GROUP_OF = Object.fromEntries(CAST_GROUPS.flatMap((g) => g.names.map((n) => [n, g.key])));
 
@@ -404,7 +404,7 @@
 
     const segs = [
       { key: 'series', label: 'シリーズのイベント', n: countRows(all.filter((ev) => !isCastEvent(ev))) },
-      { key: 'cast', label: 'キャスト個人のイベント', n: countRows(castEvents) },
+      { key: 'cast', label: 'キャスト・ユニットのイベント', n: countRows(castEvents) },
     ];
     $('#seg-tabs').innerHTML = segs.map((g) => `
       <button type="button" class="seg-tab" data-seg="${g.key}" aria-pressed="${ui.seg === g.key}">${g.label}<small>${g.n}</small></button>`).join('');
@@ -603,7 +603,7 @@
       names: g.names.filter((n) => rows.has(n) || n === current),
     })).filter((g) => g.names.length);
     return `<label class="field facet">
-      <span class="field-label">声優 <small>(キャスト個人のイベント)</small></span>
+      <span class="field-label">声優 <small>(キャスト個人・ユニットのイベント)</small></span>
       <select data-castpick>
         <option value="">指定なし(候補 ${rows.size}人)</option>
         ${groups.map((g) => `<optgroup label="${esc(g.label)}">${g.names.map((n) => `
