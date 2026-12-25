@@ -833,7 +833,7 @@
     const url = new URL(sharePath(n), ROOT).href + '#d=' + token;
     const title = `${state.name ? state.name + 'さんは' : ''}${YEAR}年、${n}イベントに参加しました`;
     // なまえが入っていれば、投稿の文にも入れる (本人の投稿になるので「さん」は付けない)
-    const lead = `${state.name ? `${state.name}の${YEAR}年は、` : `${YEAR}年は`}ラブライブ!関連のイベントに ${n} 回参加しました!`;
+    const lead = `${state.name ? `${state.name}は${YEAR}年、` : `${YEAR}年は`}ラブライブ!関連のイベントに ${n} 回参加しました!`;
     // ひとことは改行して続ける。X の文字数 (URL とハッシュタグ込みで 280) を超えるぶんは末尾を切る
     const comment = fitWeight(state.comment, 280 - xWeight(lead) - 1 - 24 - 1 - xWeight(`#${HASHTAG}`));
     const text = comment ? `${lead}\n${comment}` : lead;
