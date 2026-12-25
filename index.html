@@ -148,33 +148,12 @@
     <button class="icon-btn" aria-label="閉じる">×</button>
   </form>
   <div class="dialog-body">
-    <p class="dialog-lead" id="share-lead">SNS に貼ると、こんなプレビューが表示されます。</p>
+    <p class="dialog-lead">SNS に貼ると、こんなプレビューが表示されます。</p>
     <div class="og-preview">
       <img id="share-og" alt="リンクプレビュー画像" width="1200" height="630">
-      <canvas id="shareimg-canvas" width="1200" height="630" role="img" aria-label="写真を背景にしたシェア画像" hidden></canvas>
-      <div class="og-preview-text" id="share-og-text">
+      <div class="og-preview-text">
         <b id="share-og-title"></b>
         <span id="share-og-host"></span>
-      </div>
-    </div>
-    <div class="shareimg">
-      <div class="shareimg-row">
-        <label class="btn btn-ghost shareimg-pick"><input id="shareimg-file" class="visually-hidden" type="file" accept="image/*"><span id="shareimg-pick-label">背景を自分の写真にする</span></label>
-        <button class="linklike" id="shareimg-clear" type="button" hidden>写真を外す</button>
-      </div>
-      <div class="shareimg-opts" id="shareimg-opts" hidden>
-        <p class="dialog-note">画像をドラッグすると、写真の見える位置を動かせます。写真はこの端末の中だけで使い、どこにも送信されません。</p>
-        <div class="shareimg-row">
-          <span class="filter-label" id="shareimg-shape-label">かたち</span>
-          <span class="seg" id="shareimg-shape" role="group" aria-labelledby="shareimg-shape-label"></span>
-        </div>
-        <label class="shareimg-row">
-          <span class="filter-label">写真の暗さ</span>
-          <input id="shareimg-dim" type="range" min="0" max="85" value="45">
-        </label>
-        <div class="share-actions">
-          <button class="btn btn-ghost" id="shareimg-save" type="button">画像を保存する</button>
-        </div>
       </div>
     </div>
     <label class="field">
@@ -187,7 +166,6 @@
     <p class="dialog-warn" id="share-warn" hidden>URL が長いため、アプリによっては送信できない場合があります。</p>
     <div class="share-actions">
       <a class="btn btn-dark" id="link-x" target="_blank" rel="noopener">X にポストする</a>
-      <p class="dialog-note" id="share-x-hint" hidden></p>
       <button class="btn btn-ghost" id="btn-native" type="button" hidden>ほかのアプリで共有</button>
       <a class="btn btn-ghost" id="link-open" target="_blank" rel="noopener">まとめページを開く</a>
     </div>
