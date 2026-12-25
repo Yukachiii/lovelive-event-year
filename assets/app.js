@@ -839,17 +839,18 @@
     await openCard();
   }
 
-  /* ---------- 写真入りのシェア画像 ----------
-     リンクプレビュー (OGP) は静的に作ってあるので人ごとに変えられない。代わりに、
-     自分の写真を背景にした画像をブラウザの中で描いて、保存・共有できるようにする。
+  /* ---------- シェア画像の背景を自分の写真にする ----------
+     リンクプレビュー (OGP) の画像は先に作ってあり、人ごとには変えられない。
+     写真を選んだときは、同じデザインで背景だけ写真にした画像をブラウザの中で描き、
+     保存して投稿に添付できるようにする。選ばなければ今まで通りの画像を見せるだけ。
      写真はこの端末の外には出さない (縮小したものを localStorage に置くだけ)。 */
   const PHOTO_KEY = 'llyear2026:photo';
   const SHAPES = [
-    { key: 'wide', label: '横長', w: 1200, h: 630 },
-    { key: 'square', label: '正方形', w: 1080, h: 1080 },
-    { key: 'tall', label: '縦長', w: 1080, h: 1920 },
+    { key: 'wide', label: '横長', w: 1200, h: 630, u: 1 },
+    { key: 'square', label: '正方形', w: 1080, h: 1080, u: 1.05 },
+    { key: 'tall', label: '縦長', w: 1080, h: 1920, u: 1.2 },
   ];
-  const card = { shape: 'wide', dim: 45, ox: 0.5, oy: 0.5, photo: null, url: '', text: '', ready: false };
+  const card = { shape: 'wide', dim: 45, ox: 0.5, oy: 0.5, photo: null, url: '', text: '' };
   const CARD_FONT = '"M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif';
 
   const loadImage = (src) => new Promise((resolve, reject) => {
@@ -893,11 +894,13 @@
       if (ctx.measureText(line + ch).width > maxWidth && line) {
         lines.push(line);
         line = ch;
-        if (lines.length === maxLines) break;
       } else line += ch;
     }
-    if (lines.length < maxLines && line) lines.push(line);
-    else if (lines.length === maxLines && line) lines[maxLines - 1] = fitText(ctx, lines[maxLines - 1] + '…', maxWidth);
+    if (line) lines.push(line);
+    if (lines.length > maxLines) {
+      lines.length = maxLines;
+      lines[maxLines - 1] = fitText(ctx, lines[maxLines - 1] + '…', maxWidth);
+    }
     return lines;
   }
   function roundRect(ctx, x, y, w, h, r) {
@@ -918,180 +921,167 @@
     return !short || it.series === 'series' || m[1].includes(short) ? m[1] : `${short} ${m[1]}`;
   }
 
+  /** 写真を背景にして、リンクプレビューの画像と同じ並びで描く。正方形・縦長は、空いた下側に内訳を足す */
   function drawCard() {
     const canvas = $('#shareimg-canvas');
     const shape = SHAPES.find((x) => x.key === card.shape);
     const W = shape.w;
     const H = shape.h;
+    const u = shape.u;
     canvas.width = W;
     canvas.height = H;
     const ctx = canvas.getContext('2d');
-    const u = { wide: 1, square: 1.12, tall: 1.3 }[shape.key]; // 文字の基準サイズ
-    const pad = 64 * u;
+    const pad = 72 * u;
     const font = (px, weight = 800) => `${weight} ${Math.round(px * u)}px ${CARD_FONT}`;
+    const shadow = (on) => { ctx.shadowColor = on ? 'rgba(0, 0, 0, .5)' : 'transparent'; ctx.shadowBlur = on ? 14 * u : 0; };
 
-    // 背景
-    if (card.photo) {
-      const iw = card.photo.naturalWidth;
-      const ih = card.photo.naturalHeight;
-      const scale = Math.max(W / iw, H / ih);
-      const dw = iw * scale;
-      const dh = ih * scale;
-      ctx.drawImage(card.photo, (W - dw) * card.ox, (H - dh) * card.oy, dw, dh);
-      ctx.fillStyle = `rgba(20, 16, 50, ${card.dim / 100})`;
-      ctx.fillRect(0, 0, W, H);
-    } else {
-      const g = ctx.createLinearGradient(0, 0, 0, H);
-      g.addColorStop(0, '#1b1642');
-      g.addColorStop(1, '#2a2163');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, W, H);
-      // ペンライトの海 (毎回同じ並びになるよう擬似乱数を固定)
-      const colors = ['#e4007f', '#009fe8', '#f39800', '#a5469b', '#fb8a9b', '#1fa7a0', '#ffd93b', '#ffffff'];
-      let seed = 20260101;
-      const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
-      for (let row = 0; row < 4; row++) {
-        const count = Math.round((28 + row * 4) * (W / 1200));
-        for (let i = 0; i < count; i++) {
-          ctx.fillStyle = colors[Math.floor(rnd() * colors.length)];
-          ctx.beginPath();
-          ctx.arc(((i + rnd() * 0.8) / count) * (W + 40) - 20, H - (98 - row * 28 - rnd() * 24) * u, (5 + row * 1.6 + rnd() * 3) * u, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
-
-    // フッターの文字が背景に埋もれないよう、下端を少し暗くする
-    const fade = ctx.createLinearGradient(0, H - 150 * u, 0, H);
-    fade.addColorStop(0, 'rgba(20, 16, 50, 0)');
-    fade.addColorStop(1, 'rgba(20, 16, 50, .8)');
-    ctx.fillStyle = fade;
-    ctx.fillRect(0, H - 150 * u, W, 150 * u);
+    // 背景の写真 (全体を覆うように拡大し、選んだ位置で切り抜く) と、文字を読みやすくする暗幕
+    const iw = card.photo.naturalWidth;
+    const ih = card.photo.naturalHeight;
+    const cover = Math.max(W / iw, H / ih);
+    ctx.drawImage(card.photo, (W - iw * cover) * card.ox, (H - ih * cover) * card.oy, iw * cover, ih * cover);
+    ctx.fillStyle = `rgba(20, 16, 50, ${card.dim / 100})`;
+    ctx.fillRect(0, 0, W, H);
 
     const { items } = resolveItems(state);
-    const total = items.length;
-    const forms = FORMS.map((f) => [f.label, items.filter((it) => it.form === f.key).length]).filter(([, n]) => n);
-    const seriesRows = SERIES.map((x) => ({ ...x, n: items.filter((it) => it.series === x.key).length })).filter((x) => x.n);
-
+    const total = String(items.length);
     ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = '#fff';
-    if (card.photo) { ctx.shadowColor = 'rgba(0, 0, 0, .55)'; ctx.shadowBlur = 14 * u; }
 
-    // ラベル
-    let y = pad + 8 * u;
-    ctx.font = font(26);
-    const pill = SITE_NAME;
-    const pw = ctx.measureText(pill).width + 44 * u;
-    ctx.save();
-    ctx.shadowColor = 'transparent';
-    ctx.fillStyle = card.photo ? 'rgba(20, 16, 50, .6)' : '#33297a';
-    roundRect(ctx, pad, y - 34 * u, pw, 50 * u, 25 * u);
+    // 左上のラベル
+    ctx.font = font(30);
+    const brand = SITE_NAME.replace(String(YEAR), '');
+    const bw = ctx.measureText(brand).width;
+    const yw = ctx.measureText(String(YEAR)).width;
+    ctx.fillStyle = 'rgba(27, 22, 66, .72)';
+    roundRect(ctx, pad, 60 * u, bw + yw + 56 * u, 65 * u, 32.5 * u);
     ctx.fill();
-    ctx.restore();
-    ctx.fillText(pill, pad + 22 * u, y);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(brand, pad + 28 * u, 103 * u);
+    ctx.fillStyle = '#ffd93b';
+    ctx.fillText(String(YEAR), pad + 28 * u + bw, 103 * u);
+
+    // 右上のハッシュタグ (ラベルと重なる幅なら出さない)
+    shadow(true);
+    ctx.font = font(26);
+    ctx.fillStyle = '#ebe8ff';
+    const tag = `#${HASHTAG}`;
+    const tagW = ctx.measureText(tag).width;
+    if (pad + bw + yw + 56 * u + 30 * u + tagW <= W - pad) ctx.fillText(tag, W - pad - tagW, 102 * u);
 
     // 見出し
-    y += 96 * u;
+    ctx.fillStyle = '#fff';
     ctx.font = font(44);
-    ctx.fillText(fitText(ctx, `${state.name ? `${state.name}さんの` : 'わたしの'}${YEAR}年`, W - pad * 2), pad, y);
+    const plain = `${YEAR}年、ラブライブ!関連の`;
+    const named = state.name ? `${state.name}さんは${plain}` : plain;
+    ctx.fillText(ctx.measureText(named).width <= W - pad * 2 ? named : plain, pad, 192 * u);
 
     // 件数
-    const numSize = { wide: 190, square: 250, tall: 280 }[shape.key];
-    y += (numSize * 0.9 + 14) * u;
-    ctx.font = font(numSize);
+    const numPx = total.length >= 4 ? 214 : total.length === 3 ? 236 : 250;
+    ctx.font = font(numPx);
+    if ('letterSpacing' in ctx) ctx.letterSpacing = `${(-0.03 * numPx * u).toFixed(1)}px`;
     ctx.fillStyle = '#ffd93b';
-    ctx.fillText(String(total), pad - 6 * u, y);
-    const nw = ctx.measureText(String(total)).width;
+    ctx.fillText(total, pad - 6 * u, 418 * u);
+    const nw = ctx.measureText(total).width;
+    if ('letterSpacing' in ctx) ctx.letterSpacing = '0px';
     ctx.fillStyle = '#fff';
-    ctx.font = font(60);
-    ctx.fillText('イベント', pad + nw + 18 * u, y - 46 * u);
-    ctx.font = font(30, 700);
-    ctx.fillText('に参加しました', pad + nw + 20 * u, y);
+    ctx.font = font(78);
+    ctx.fillText('イベント', pad + nw + 24 * u, 356 * u);
+    ctx.font = font(40);
+    ctx.fillStyle = '#ebe8ff';
+    ctx.fillText('に参加しました!', pad + nw + 24 * u, 416 * u);
+    ctx.fillStyle = '#fff';
 
-    // 参加のしかた
-    y += 62 * u;
-    ctx.font = font(30, 700);
-    ctx.fillText(fitText(ctx, forms.map(([label, n]) => `${label} ${n}`).join(' ・ '), W - pad * 2), pad, y);
+    // ここから下は正方形・縦長だけ (横長はリンクプレビューと同じ内容にとどめる)
+    let y = 418 * u;
+    if (shape.key !== 'wide') {
+      const forms = FORMS.map((f) => [f.label, items.filter((it) => it.form === f.key).length]).filter(([, n]) => n);
+      const seriesRows = SERIES.map((x) => ({ ...x, n: items.filter((it) => it.series === x.key).length })).filter((x) => x.n);
 
-    // シリーズ別
-    y += 58 * u;
-    ctx.font = font(26, 700);
-    let x = pad;
-    let rows = 1;
-    const maxRows = shape.key === 'wide' ? 2 : 3;
-    for (const row of seriesRows) {
-      const label = `${row.short} ${row.n}`;
-      const w = 34 * u + ctx.measureText(label).width + 28 * u;
-      if (x + w > W - pad && x > pad) {
-        if (rows === maxRows) break;
-        rows++;
-        x = pad;
-        y += 44 * u;
+      y += 92 * u;
+      ctx.font = font(32, 700);
+      ctx.fillText(fitText(ctx, forms.map(([label, n]) => `${label} ${n}`).join(' ・ '), W - pad * 2), pad, y);
+
+      y += 60 * u;
+      ctx.font = font(28, 700);
+      let x = pad;
+      let rows = 1;
+      for (const row of seriesRows) {
+        const label = `${row.short} ${row.n}`;
+        const w = 36 * u + ctx.measureText(label).width + 30 * u;
+        if (x + w > W - pad && x > pad) {
+          if (rows === 3) break;
+          rows++;
+          x = pad;
+          y += 48 * u;
+        }
+        shadow(false);
+        ctx.fillStyle = row.color;
+        ctx.beginPath();
+        ctx.arc(x + 12 * u, y - 10 * u, 12 * u, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = 2 * u;
+        ctx.strokeStyle = 'rgba(255, 255, 255, .9)';
+        ctx.stroke();
+        shadow(true);
+        ctx.fillStyle = '#fff';
+        ctx.fillText(label, x + 34 * u, y);
+        x += w;
       }
-      ctx.save();
-      ctx.shadowColor = 'transparent';
-      ctx.fillStyle = row.color;
-      ctx.beginPath();
-      ctx.arc(x + 11 * u, y - 9 * u, 11 * u, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.lineWidth = 2 * u;
-      ctx.strokeStyle = 'rgba(255, 255, 255, .9)';
-      ctx.stroke();
-      ctx.restore();
-      ctx.fillText(label, x + 32 * u, y);
-      x += w;
+
+      if (state.comment) {
+        y += 84 * u;
+        ctx.font = font(32, 700);
+        for (const line of wrapText(ctx, state.comment, W - pad * 2, 2)) {
+          ctx.fillText(line, pad, y);
+          y += 48 * u;
+        }
+        y -= 48 * u;
+      }
     }
 
-    // ひとこと (横長は入れる場所がないので省く)
-    if (state.comment && shape.key !== 'wide') {
-      y += 78 * u;
-      ctx.font = font(30, 700);
-      for (const line of wrapText(ctx, state.comment, W - pad * 2, 2)) {
-        ctx.fillText(line, pad, y);
-        y += 44 * u;
-      }
-      y -= 44 * u;
-    }
-
-    // 参加したイベント (縦長だけ)
+    // 参加したイベントの一覧 (縦長だけ)
     if (shape.key === 'tall') {
-      y += 96 * u;
-      ctx.font = font(24, 700);
-      const lineH = 44 * u;
-      const maxLines = Math.max(0, Math.floor((H - pad - 70 * u - y) / lineH));
+      y += 100 * u;
+      ctx.font = font(26, 700);
+      const lineH = 48 * u;
+      const maxLines = Math.max(0, Math.floor((H - 110 * u - y) / lineH) + 1);
       const shown = items.length > maxLines ? items.slice(0, Math.max(0, maxLines - 1)) : items;
       for (const it of shown) {
-        const d = fmtDate(it.date);
-        ctx.fillText(fitText(ctx, `${d.text}  ${cardTitle(it)}`, W - pad * 2), pad, y);
+        ctx.fillText(fitText(ctx, `${fmtDate(it.date).text}  ${cardTitle(it)}`, W - pad * 2), pad, y);
         y += lineH;
       }
       if (shown.length < items.length) ctx.fillText(`ほか ${items.length - shown.length}件`, pad, y);
     }
 
-    // フッター
-    ctx.font = font(24, 700);
-    ctx.fillText(`#${HASHTAG}`, pad, H - pad * 0.62);
-    // サイトの場所。ハッシュタグと重なる幅なら、ホスト名だけにするか省く
-    const room = W - pad * 2 - ctx.measureText(`#${HASHTAG}`).width - 40 * u;
-    const host = [(ROOT.host + ROOT.pathname).replace(/\/$/, ''), ROOT.host].find((x) => x && ctx.measureText(x).width <= room);
-    if (host) {
-      ctx.globalAlpha = 0.85;
-      ctx.fillText(host, W - pad - ctx.measureText(host).width, H - pad * 0.62);
-      ctx.globalAlpha = 1;
+    // 右下にサイトの場所
+    const site = (ROOT.host + ROOT.pathname).replace(/\/$/, '');
+    if (site) {
+      ctx.font = font(22, 700);
+      ctx.fillStyle = 'rgba(255, 255, 255, .88)';
+      ctx.fillText(site, W - pad - ctx.measureText(site).width, H - 40 * u);
     }
-    card.ready = true;
+    shadow(false);
   }
 
-  function renderCardControls() {
+  /** 写真があるかどうかで、プレビューと操作の見せ方を切り替える */
+  function renderCard() {
+    const has = !!card.photo;
+    $('#share-og').hidden = has;
+    $('#share-og-text').hidden = has;
+    $('#shareimg-canvas').hidden = !has;
+    $('#share-lead').textContent = has
+      ? '写真入りの画像は、保存して投稿に添付してください。URL だけを貼ったときに自動で出る画像は、写真なしのままです。'
+      : 'SNS に貼ると、こんなプレビューが表示されます。';
+    $('#shareimg-pick-label').textContent = has ? '写真を変える' : '背景を自分の写真にする';
+    $('#shareimg-clear').hidden = !has;
+    $('#shareimg-opts').hidden = !has;
+    if (!has) return;
     $('#shareimg-shape').innerHTML = SHAPES.map((x) => `
       <button type="button" data-shape="${x.key}" aria-pressed="${card.shape === x.key}">${x.label}</button>`).join('');
-    const has = !!card.photo;
-    $('#shareimg-clear').hidden = !has;
-    $('#shareimg-hint').hidden = !has;
-    $('#shareimg-dim-row').hidden = !has;
-    $('#shareimg-canvas').classList.toggle('can-drag', has);
+    $('#shareimg-dim').value = card.dim;
     $('#shareimg-share').hidden = !(typeof navigator.canShare === 'function' && typeof File === 'function'
-      && navigator.canShare({ files: [new File([''], 'a.png', { type: 'image/png' })] }));
+      && navigator.canShare({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] }));
+    drawCard();
   }
 
   async function openCard() {
@@ -1102,14 +1092,14 @@
       } catch { /* 保存した写真が読めなくても続行 */ }
     }
     // 文字のフォントを先に読み込んでから描く (読めなければ端末のフォントで描く)
-    try { await document.fonts.load(`800 40px ${CARD_FONT}`, `${SITE_NAME}イベントに参加しました0123456789`); } catch { /* 続行 */ }
-    renderCardControls();
-    drawCard();
+    if (card.photo) {
+      try { await document.fonts.load(`800 40px ${CARD_FONT}`, `${SITE_NAME}年、関連のイベントに参加しました0123456789`); } catch { /* 続行 */ }
+    }
+    renderCard();
   }
 
   const cardBlob = () => new Promise((resolve) => {
-    const type = card.photo ? 'image/jpeg' : 'image/png';
-    $('#shareimg-canvas').toBlob((blob) => resolve(blob), type, 0.92);
+    $('#shareimg-canvas').toBlob((blob) => resolve(blob), 'image/jpeg', 0.92);
   });
 
   function initCard() {
@@ -1119,25 +1109,25 @@
       if (!file) return;
       try {
         await setPhoto(file);
+        await document.fonts.load(`800 40px ${CARD_FONT}`, `${SITE_NAME}年、関連のイベントに参加しました0123456789`).catch(() => {});
       } catch {
         toast('この写真は読み込めませんでした');
         return;
       }
-      renderCardControls();
-      drawCard();
+      renderCard();
     });
     $('#shareimg-clear').addEventListener('click', () => {
       card.photo = null;
+      card.shape = 'wide';
       try { localStorage.removeItem(PHOTO_KEY); } catch { /* 続行 */ }
-      renderCardControls();
-      drawCard();
+      renderCard();
+      $('#shareimg-file').focus();
     });
     $('#shareimg-shape').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-shape]');
       if (!btn) return;
       card.shape = btn.dataset.shape;
-      renderCardControls();
-      drawCard();
+      renderCard();
       $(`#shareimg-shape [data-shape="${card.shape}"]`)?.focus();
     });
     $('#shareimg-dim').addEventListener('input', (e) => { card.dim = +e.target.value; drawCard(); });
@@ -1153,11 +1143,10 @@
     });
     canvas.addEventListener('pointermove', (e) => {
       if (!drag || !card.photo) return;
-      const rect = canvas.getBoundingClientRect();
-      const k = canvas.width / rect.width;
-      const scale = Math.max(canvas.width / card.photo.naturalWidth, canvas.height / card.photo.naturalHeight);
-      const slackX = canvas.width - card.photo.naturalWidth * scale;   // 0 以下
-      const slackY = canvas.height - card.photo.naturalHeight * scale;
+      const k = canvas.width / canvas.getBoundingClientRect().width;
+      const cover = Math.max(canvas.width / card.photo.naturalWidth, canvas.height / card.photo.naturalHeight);
+      const slackX = canvas.width - card.photo.naturalWidth * cover;   // 0 以下
+      const slackY = canvas.height - card.photo.naturalHeight * cover;
       if (slackX < -1) card.ox = Math.min(1, Math.max(0, card.ox + ((e.clientX - drag.x) * k) / slackX));
       if (slackY < -1) card.oy = Math.min(1, Math.max(0, card.oy + ((e.clientY - drag.y) * k) / slackY));
       drag = { x: e.clientX, y: e.clientY };
@@ -1172,7 +1161,7 @@
       if (!blob) return;
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `lovelive${YEAR}.${card.photo ? 'jpg' : 'png'}`;
+      a.download = `lovelive${YEAR}.jpg`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       toast('画像を保存しました');
@@ -1180,7 +1169,7 @@
     $('#shareimg-share').addEventListener('click', async () => {
       const blob = await cardBlob();
       if (!blob) return;
-      const file = new File([blob], `lovelive${YEAR}.${card.photo ? 'jpg' : 'png'}`, { type: blob.type });
+      const file = new File([blob], `lovelive${YEAR}.jpg`, { type: blob.type });
       navigator.share({ files: [file], text: card.text, url: card.url }).catch(() => {});
     });
   }
