@@ -10,7 +10,7 @@
 import http from 'node:http';
 import { createReadStream } from 'node:fs';
 import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -45,7 +45,8 @@ const PORT = int('PORT', 8787);
 const DATA_DIR = path.resolve(env.DATA_DIR || path.join(HERE, 'data'));
 const CARD_DIR = path.join(DATA_DIR, 'cards');
 const STATS_FILE = path.join(DATA_DIR, 'stats.json');
-const IP_HEADER = (env.IP_HEADER || '').toLowerCase(); // 例: cf-connecting-ip, x-real-ip
+const IP_HEADER = (env.IP_HEADER || '').toLowerCase(); // 例: x-client-ip, x-real-ip
+const PROXY_SECRET = env.PROXY_SECRET || '';            // 設定すると、合言葉が合う中継役 (server/worker.js) からの IP_HEADER だけを信用する
 
 const CARD_W = 1200;
 const CARD_H = 630;
@@ -93,12 +94,19 @@ const uploadDayLimit = new RateLimit(UPLOADS_PER_DAY, 86_400_000);
 const statsLimit = new RateLimit(STATS_PER_HOUR, 3600_000);
 setInterval(() => { uploadLimit.sweep(); uploadDayLimit.sweep(); statsLimit.sweep(); }, 600_000).unref();
 
+/** 合言葉の比較 (長さや内容で時間が変わらないよう、ハッシュにしてから比べる) */
+function sameSecret(given, expected) {
+  if (typeof given !== 'string' || !given) return false;
+  const h = (v) => createHash('sha256').update(v).digest();
+  return timingSafeEqual(h(given), h(expected));
+}
 const isPrivateAddr = (a) => /^(::1$|127\.|::ffff:127\.|10\.|::ffff:10\.|192\.168\.|::ffff:192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::ffff:172\.(1[6-9]|2\d|3[01])\.|f[cd])/i.test(a);
 /** 接続元の IP。手前にリバースプロキシがいるとき (接続元が自分のネットワーク内) だけ、転送ヘッダーを信用する */
 function clientIp(req) {
   const sock = req.socket.remoteAddress || '';
   if (!isPrivateAddr(sock)) return sock;
-  if (IP_HEADER && req.headers[IP_HEADER]) return String(req.headers[IP_HEADER]).split(',')[0].trim();
+  const trusted = !PROXY_SECRET || sameSecret(req.headers['x-proxy-secret'], PROXY_SECRET);
+  if (IP_HEADER && trusted && req.headers[IP_HEADER]) return String(req.headers[IP_HEADER]).split(',')[0].trim();
   const xff = req.headers['x-forwarded-for'];
   return xff ? String(xff).split(',').pop().trim() : sock;
 }

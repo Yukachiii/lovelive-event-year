@@ -77,6 +77,33 @@ const SERVER = {
 
 片方だけ使うなら、`cards` か `stats` を `false` にします。
 
+## 見やすい URL にする(Cloudflare Workers を前に置く)
+
+サーバーの URL が長かったり見慣れない形だったりする場合は、無料の `workers.dev` のアドレスで受けて、このサーバーへ中継できます。中継役のコードは [`worker.js`](worker.js) です。
+中継先(このサーバー)が止まっているあいだも、写真入りのリンクを開いた人はまとめページへ移れるようになります(そのあいだ、プレビュー画像は写真なしのものになります)。
+
+1. Cloudflare のダッシュボードで **Workers & Pages → Create application → Start with Hello World** を選び、名前を付けて Deploy します(名前が URL の先頭になります。例: `lovelive2026`)
+2. **Edit code** を開き、中身をすべて `worker.js` の内容に置き換えます。先頭の `ORIGIN` が、このサーバーに外から届く URL になっていることを確かめて **Deploy** します
+3. Worker の **Settings → Variables and Secrets** で、種類を Secret にして `PROXY_SECRET` を追加します。値は長いでたらめな文字列にします(`node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"` で作れます)
+4. アドレスは `https://<Worker の名前>.<アカウントのサブドメイン>.workers.dev/` になります。サブドメインは **Workers & Pages** の「Your subdomain」の Change から変えられます
+5. このサーバーを、次の3つを指定して起動し直します
+
+   ```sh
+   PUBLIC_URL=https://lovelive2026.example.workers.dev/ IP_HEADER=x-client-ip PROXY_SECRET=(3 と同じ値) node server/server.mjs
+   ```
+
+   PowerShell の場合:
+
+   ```powershell
+   $env:PUBLIC_URL="https://lovelive2026.example.workers.dev/"; $env:IP_HEADER="x-client-ip"; $env:PROXY_SECRET="(3 と同じ値)"; node server/server.mjs
+   ```
+
+6. `https://lovelive2026.example.workers.dev/healthz` を開いて `ok` と出れば、中継できています
+7. `assets/app.js` の `SERVER.url` を workers.dev の URL(末尾は `/`)に書き換えてプッシュします
+
+`IP_HEADER` と `PROXY_SECRET` は、回数制限を1人ずつ数えるためのものです。指定しないと、全員が Cloudflare の同じ IP から来たものとして数えられ、少しの人数で上限に達します。
+中継役を置く前に作った写真入りのリンク(元の URL のもの)は、元の URL が動いているあいだ、そのまま開けます。
+
 ## 設定(環境変数)
 
 | 名前 | 既定値 | 内容 |
@@ -86,7 +113,8 @@ const SERVER = {
 | `ALLOW_ORIGIN` | `SITE_URL` のオリジン | 書き込みを受け付ける送信元。複数はカンマ区切り |
 | `HOST` / `PORT` | `127.0.0.1` / `8787` | 待ち受けるアドレスとポート。プロキシが別の機械にあるなら `HOST=0.0.0.0` |
 | `DATA_DIR` | `server/data` | 画像と集計の保存先 |
-| `IP_HEADER` | (なし) | 接続元の IP が入っているヘッダー名(例: `cf-connecting-ip`)。指定しなければ `X-Forwarded-For` の最後の値 |
+| `IP_HEADER` | (なし) | 接続元の IP が入っているヘッダー名(例: `x-client-ip`)。指定しなければ `X-Forwarded-For` の最後の値 |
+| `PROXY_SECRET` | (なし) | 設定すると、同じ合言葉を付けてきた中継役(`worker.js`)からの `IP_HEADER` だけを信用する |
 | `MAX_IMAGE_BYTES` | `500000` | 画像1枚の上限 |
 | `MAX_CARDS` | `2000` | 画像の保存枚数の上限。超えたら古いものから消す |
 | `UPLOADS_PER_HOUR` | `10` | 1つの IP が1時間に送れる画像の数 |
