@@ -1,0 +1,622 @@
+/* わたしのラブライブ!2026 — 参加イベントまとめ (非公式ファンサイト) */
+(() => {
+  'use strict';
+
+  const YEAR = 2026;
+  const ROOT = new URL('..', document.currentScript.src); // assets/app.js → サイトのルート
+  const STORE_KEY = 'llyear2026:v1';
+  const MAX_SHARE = 300;            // s/1 … s/300 と s/max を事前生成している
+  const MAX_CUSTOM = 200;
+  const HASHTAG = 'わたしのラブライブ2026';
+  const SITE_NAME = 'わたしのラブライブ!2026';
+
+  const SERIES = [
+    { key: 'series',     label: 'シリーズ合同',     short: '合同',         color: '#4b4fd9' },
+    { key: 'muse',       label: "μ's",              short: "μ's",          color: '#e4007f' },
+    { key: 'aqours',     label: 'Aqours',           short: 'Aqours',       color: '#009fe8' },
+    { key: 'nijigasaki', label: '虹ヶ咲',           short: '虹ヶ咲',       color: '#f39800' },
+    { key: 'liella',     label: 'Liella!',          short: 'Liella!',      color: '#a5469b' },
+    { key: 'hasunosora', label: '蓮ノ空',           short: '蓮ノ空',       color: '#fb8a9b' },
+    { key: 'ikizurai',   label: 'イキヅライブ!',   short: 'イキヅライブ!', color: '#1fa7a0' },
+    { key: 'musical',    label: 'ミュージカル',     short: 'ミュージカル', color: '#b8860b' },
+    { key: 'cast',       label: 'キャスト個人',     short: 'キャスト',     color: '#5b6b7f' },
+    { key: 'other',      label: 'そのほか',         short: 'そのほか',     color: '#8a8f98' },
+  ];
+  const SERIES_BY_KEY = Object.fromEntries(SERIES.map((s) => [s.key, s]));
+
+  const FORMS = [
+    { key: 'g', label: '現地' },
+    { key: 'l', label: 'LV' },
+    { key: 's', label: '配信' },
+  ];
+  const FORM_BY_KEY = Object.fromEntries(FORMS.map((f) => [f.key, f]));
+  const WEEK = ['日', '月', '火', '水', '木', '金', '土'];
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+  const clip = (s, n) => Array.from(String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim()).slice(0, n).join('');
+
+  /* ---------- 状態 ---------- */
+
+  let catalog = [];               // [{id,date,title,series,kind,venue,pref,cast}]
+  let catalogById = new Map();
+  const state = { name: '', comment: '', picks: {}, customs: [] };
+  const ui = { series: 'all', query: '', only: false };
+
+  function loadState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+      if (raw) applyData(raw);
+    } catch { /* 壊れた保存データは無視 */ }
+  }
+  let saveTimer = 0;
+  function saveState() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch { /* 保存できなくても続行 */ }
+    }, 150);
+  }
+
+  /** 外から来たデータ(保存データ・共有URL)を検証して state 形式にする */
+  function sanitize(raw) {
+    const out = { name: '', comment: '', picks: {}, customs: [] };
+    if (!raw || typeof raw !== 'object') return out;
+    out.name = clip(raw.name, 20);
+    out.comment = clip(raw.comment, 80);
+    if (raw.picks && typeof raw.picks === 'object') {
+      for (const [id, form] of Object.entries(raw.picks)) {
+        if (/^[a-z0-9]{1,8}$/.test(id)) out.picks[id] = FORM_BY_KEY[form] ? form : 'g';
+      }
+    }
+    if (Array.isArray(raw.customs)) {
+      for (const c of raw.customs.slice(0, MAX_CUSTOM)) {
+        if (!c || typeof c !== 'object') continue;
+        const date = String(c.date || '');
+        const title = clip(c.title, 80);
+        if (!isValidDate(date) || !title) continue;
+        out.customs.push({
+          uid: 'c' + out.customs.length + '-' + Math.random().toString(36).slice(2, 8),
+          date,
+          title,
+          series: SERIES_BY_KEY[c.series] ? c.series : 'other',
+          venue: clip(c.venue, 40),
+          form: FORM_BY_KEY[c.form] ? c.form : 'g',
+        });
+      }
+    }
+    return out;
+  }
+  function applyData(raw) {
+    Object.assign(state, sanitize(raw));
+  }
+  function isValidDate(s) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (!m || +m[1] !== YEAR) return false;
+    const d = new Date(YEAR, +m[2] - 1, +m[3]);
+    return d.getMonth() === +m[2] - 1 && d.getDate() === +m[3];
+  }
+
+  /** state → 表示用のイベント配列(日付順) */
+  function resolveItems(data) {
+    const items = [];
+    let missing = 0;
+    for (const [id, form] of Object.entries(data.picks)) {
+      const ev = catalogById.get(id);
+      if (!ev) { missing++; continue; }
+      items.push({ ...ev, form, custom: false });
+    }
+    for (const c of data.customs) items.push({ ...c, id: c.uid, custom: true });
+    items.sort(byDate);
+    return { items, missing };
+  }
+  const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.title.localeCompare(b.title, 'ja'));
+  const countOf = (data) => Object.keys(data.picks).length + data.customs.length;
+
+  /* ---------- 共有URLのエンコード ---------- */
+
+  const b64u = {
+    enc(bytes) {
+      let s = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    },
+    dec(str) {
+      const s = atob(str.replace(/-/g, '+').replace(/_/g, '/'));
+      const out = new Uint8Array(s.length);
+      for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+      return out;
+    },
+  };
+  async function throughStream(bytes, transform, limit = 1 << 20) {
+    const reader = new Blob([bytes]).stream().pipeThrough(transform).getReader();
+    const chunks = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > limit) { reader.cancel(); throw new Error('too large'); }
+      chunks.push(value);
+    }
+    const out = new Uint8Array(size);
+    let off = 0;
+    for (const c of chunks) { out.set(c, off); off += c.length; }
+    return out;
+  }
+
+  /** state → コンパクトなJSON → deflate → base64url */
+  async function encodeShare(data) {
+    const obj = { v: 1 };
+    if (data.name) obj.n = data.name;
+    if (data.comment) obj.c = data.comment;
+    const p = Object.entries(data.picks)
+      .filter(([id]) => catalogById.has(id))
+      .map(([id, form]) => (form === 'g' ? id : id + '.' + form));
+    if (p.length) obj.p = p.join(',');
+    if (data.customs.length) {
+      obj.x = data.customs.map((c) => [c.date.slice(5, 7) + c.date.slice(8, 10), c.title, c.series, c.venue || '', c.form]);
+    }
+    const raw = new TextEncoder().encode(JSON.stringify(obj));
+    if (typeof CompressionStream === 'function') {
+      try {
+        const z = await throughStream(raw, new CompressionStream('deflate-raw'));
+        if (z.length < raw.length) return '1.' + b64u.enc(z);
+      } catch { /* 非圧縮にフォールバック */ }
+    }
+    return '0.' + b64u.enc(raw);
+  }
+
+  async function decodeShare(token) {
+    const m = /^([01])\.([A-Za-z0-9_-]{1,60000})$/.exec(token);
+    if (!m) throw new Error('bad token');
+    let bytes = b64u.dec(m[2]);
+    if (m[1] === '1') {
+      if (typeof DecompressionStream !== 'function') throw new Error('unsupported');
+      bytes = await throughStream(bytes, new DecompressionStream('deflate-raw'));
+    }
+    const obj = JSON.parse(new TextDecoder().decode(bytes));
+    if (!obj || obj.v !== 1) throw new Error('bad version');
+    const picks = {};
+    if (typeof obj.p === 'string') {
+      for (const part of obj.p.split(',')) {
+        const [id, form] = part.split('.');
+        if (id) picks[id] = form || 'g';
+      }
+    }
+    const customs = Array.isArray(obj.x)
+      ? obj.x.filter(Array.isArray).map(([md, title, series, venue, form]) => ({
+          date: `${YEAR}-${String(md).slice(0, 2)}-${String(md).slice(2, 4)}`, title, series, venue, form,
+        }))
+      : [];
+    return sanitize({ name: obj.n, comment: obj.c, picks, customs });
+  }
+
+  function shareToken() {
+    const m = /^#d=(.+)$/.exec(location.hash);
+    return m ? m[1] : null;
+  }
+  function sharePath(n) {
+    return 's/' + (n > MAX_SHARE ? 'max' : n) + '/';
+  }
+  function ogImagePath(n) {
+    return 'assets/ogp/n/' + (n > MAX_SHARE ? 'max' : n) + '.png';
+  }
+
+  /* ---------- 表示部品 ---------- */
+
+  function fmtDate(date) {
+    const m = +date.slice(5, 7);
+    const d = +date.slice(8, 10);
+    const w = new Date(YEAR, m - 1, d).getDay();
+    return { m, d, w, text: `${m}/${d}`, week: WEEK[w] };
+  }
+  function seriesTag(key) {
+    const s = SERIES_BY_KEY[key] || SERIES_BY_KEY.other;
+    return `<span class="tag" style="--c:${s.color}">${esc(s.short)}</span>`;
+  }
+  function venueText(ev) {
+    if (!ev.venue) return ev.pref ? esc(ev.pref) : '';
+    return esc(ev.venue) + (ev.pref && !ev.venue.includes(ev.pref) ? `<span class="pref">(${esc(ev.pref)})</span>` : '');
+  }
+
+  /** まとめ(プレビュー/共有ページ共通) */
+  function summaryHTML(data, { shared }) {
+    const { items, missing } = resolveItems(data);
+    const total = items.length;
+    const who = data.name ? `${esc(data.name)}さんの` : (shared ? '' : 'わたしの');
+
+    if (!total) {
+      return `<div class="card empty">
+        <p class="empty-title">まだイベントが選ばれていません</p>
+        <p>${shared ? 'このまとめにはイベントが入っていないようです。' : '「イベントを選ぶ」で参加したイベントにチェックを入れると、ここにまとめが表示されます。'}</p>
+      </div>`;
+    }
+
+    const formCount = Object.fromEntries(FORMS.map((f) => [f.key, 0]));
+    const seriesCount = new Map();
+    const monthCount = new Array(13).fill(0);
+    for (const it of items) {
+      formCount[it.form]++;
+      seriesCount.set(it.series, (seriesCount.get(it.series) || 0) + 1);
+      monthCount[+it.date.slice(5, 7)]++;
+    }
+    const activeMonths = monthCount.filter((n) => n > 0).length;
+    const peak = Math.max(...monthCount);
+    const peakMonths = monthCount.map((n, m) => (n === peak ? m : 0)).filter(Boolean);
+    const seriesRows = SERIES.filter((s) => seriesCount.has(s.key)).map((s) => ({ ...s, n: seriesCount.get(s.key) }));
+
+    const stats = [
+      ...FORMS.filter((f) => formCount[f.key]).map((f) => [f.label, formCount[f.key], '回']),
+      ['参加した月', activeMonths, '/12'],
+      ['いちばん通った月', peakMonths.slice(0, 2).map((m) => m + '月').join('・') + (peakMonths.length > 2 ? ' ほか' : ''), `${peakMonths.length > 1 ? '各' : ''}${peak}回`, true],
+    ];
+
+    const months = [];
+    for (const it of items) {
+      const m = +it.date.slice(5, 7);
+      if (!months.length || months[months.length - 1].m !== m) months.push({ m, list: [] });
+      months[months.length - 1].list.push(it);
+    }
+
+    return `
+    <article class="summary">
+      <header class="sum-hero">
+        <p class="sum-eyebrow">ラブライブ!関連イベント 参加まとめ</p>
+        <h1 class="sum-title">${who}<span class="sum-year">${YEAR}</span>年</h1>
+        <p class="sum-big"><span class="sum-num">${total}</span><span class="sum-unit">イベント<small>に参加しました</small></span></p>
+        ${data.comment ? `<p class="sum-comment">${esc(data.comment)}</p>` : ''}
+      </header>
+
+      <dl class="stats">
+        ${stats.map(([k, v, u, wide]) => `<div class="stat${wide ? ' stat-wide' : ''}"><dt>${esc(k)}</dt><dd><b>${esc(v)}</b><small>${esc(u)}</small></dd></div>`).join('')}
+      </dl>
+
+      <section class="card breakdown" aria-label="シリーズ別の内訳">
+        <h2 class="h-sub">シリーズ別</h2>
+        <div class="sbar" role="img" aria-label="${esc(seriesRows.map((s) => `${s.label} ${s.n}件`).join('、'))}">
+          ${seriesRows.map((s) => `<span style="flex:${s.n};--c:${s.color}"></span>`).join('')}
+        </div>
+        <ul class="legend">
+          ${seriesRows.map((s) => `<li><i style="--c:${s.color}"></i>${esc(s.label)}<b>${s.n}</b></li>`).join('')}
+        </ul>
+      </section>
+
+      <section aria-label="参加イベント一覧">
+        ${months.map((g) => `
+          <h2 class="month"><span>${g.m}月</span><small>${g.list.length}件</small></h2>
+          <ol class="timeline">
+            ${g.list.map((it) => {
+              const d = fmtDate(it.date);
+              return `<li class="tl">
+                <span class="tl-date${d.w === 0 ? ' is-sun' : d.w === 6 ? ' is-sat' : ''}"><b>${d.text}</b><small>${d.week}</small></span>
+                <span class="tl-body">
+                  <span class="tl-title">${esc(it.title)}</span>
+                  <span class="tl-meta">${seriesTag(it.series)}${venueText(it) ? `<span class="venue">${venueText(it)}</span>` : ''}</span>
+                </span>
+                <span class="form form-${it.form}">${FORM_BY_KEY[it.form].label}</span>
+              </li>`;
+            }).join('')}
+          </ol>`).join('')}
+      </section>
+      ${missing ? `<p class="list-note">※ ${missing}件はイベントデータが更新されたため表示できません。</p>` : ''}
+    </article>`;
+  }
+
+  /* ---------- 編集モード ---------- */
+
+  function renderChips() {
+    const counts = new Map();
+    for (const ev of catalog) counts.set(ev.series, (counts.get(ev.series) || 0) + 1);
+    for (const c of state.customs) counts.set(c.series, (counts.get(c.series) || 0) + 1);
+    const list = [{ key: 'all', short: 'すべて' }, ...SERIES.filter((s) => counts.has(s.key))];
+    if (ui.series !== 'all' && !counts.has(ui.series)) ui.series = 'all';
+    $('#series-chips').innerHTML = list.map((s) => `
+      <button type="button" class="chip" data-series="${s.key}" aria-pressed="${ui.series === s.key}"
+        ${s.color ? `style="--c:${s.color}"` : ''}>${s.color ? '<i></i>' : ''}${esc(s.short)}</button>`).join('');
+  }
+
+  function formSwitch(id, form) {
+    return `<span class="seg" role="group" aria-label="参加のしかた">
+      ${FORMS.map((f) => `<button type="button" data-form="${f.key}" data-id="${esc(id)}" aria-pressed="${f.key === form}">${f.label}</button>`).join('')}
+    </span>`;
+  }
+
+  function rowHTML(ev) {
+    const d = fmtDate(ev.date);
+    const picked = ev.custom ? true : ev.id in state.picks;
+    const form = ev.custom ? ev.form : state.picks[ev.id];
+    const dateCls = d.w === 0 ? ' is-sun' : d.w === 6 ? ' is-sat' : '';
+    const body = `
+      <span class="ev-date${dateCls}"><b>${d.text}</b><small>${d.week}</small></span>
+      <span class="ev-body">
+        <span class="ev-title">${esc(ev.title)}</span>
+        <span class="ev-meta">${seriesTag(ev.series)}${ev.custom ? '<span class="tag tag-own">自分で追加</span>' : ''}${venueText(ev) ? `<span class="venue">${venueText(ev)}</span>` : ''}</span>
+      </span>`;
+    if (ev.custom) {
+      return `<li class="ev is-picked is-custom" data-id="${esc(ev.id)}">
+        <div class="ev-main"><span class="ev-check is-on" aria-hidden="true"></span>${body}</div>
+        <div class="ev-extra">${formSwitch(ev.id, form)}<button type="button" class="linklike danger" data-del="${esc(ev.id)}">削除</button></div>
+      </li>`;
+    }
+    return `<li class="ev${picked ? ' is-picked' : ''}" data-id="${esc(ev.id)}">
+      <label class="ev-main"><input type="checkbox" class="ev-input" data-id="${esc(ev.id)}"${picked ? ' checked' : ''}><span class="ev-check" aria-hidden="true"></span>${body}</label>
+      ${picked ? `<div class="ev-extra">${formSwitch(ev.id, form)}</div>` : ''}
+    </li>`;
+  }
+
+  function visibleEvents() {
+    const q = ui.query.trim().toLowerCase();
+    const all = [
+      ...catalog.map((ev) => ({ ...ev, custom: false })),
+      ...state.customs.map((c) => ({ ...c, id: c.uid, custom: true })),
+    ];
+    return all.filter((ev) => {
+      if (ui.series !== 'all' && ev.series !== ui.series) return false;
+      if (ui.only && !ev.custom && !(ev.id in state.picks)) return false;
+      if (q) {
+        const hay = [ev.title, ev.venue, ev.pref, ev.cast, (SERIES_BY_KEY[ev.series] || {}).label].filter(Boolean).join(' ').toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    }).sort(byDate);
+  }
+
+  function renderCatalog() {
+    const list = visibleEvents();
+    const box = $('#catalog');
+    $('#list-note').textContent = catalog.length
+      ? `${list.length}件を表示中。1公演ごとにチェックできます。`
+      : '';
+    if (!list.length) {
+      box.innerHTML = `<div class="card empty"><p class="empty-title">該当するイベントがありません</p>
+        <p>条件を変えるか、「リストにないイベントを追加する」から自分で追加できます。</p></div>`;
+      return;
+    }
+    let html = '';
+    let cur = 0;
+    for (const ev of list) {
+      const m = +ev.date.slice(5, 7);
+      if (m !== cur) {
+        if (cur) html += '</ul>';
+        html += `<h2 class="month"><span>${m}月</span></h2><ul class="ev-list">`;
+        cur = m;
+      }
+      html += rowHTML(ev);
+    }
+    box.innerHTML = html + '</ul>';
+  }
+
+  function refreshRow(id) {
+    const li = $(`#catalog .ev[data-id="${CSS.escape(id)}"]`);
+    if (!li) return;
+    const ev = catalogById.get(id) || state.customs.map((c) => ({ ...c, id: c.uid, custom: true })).find((c) => c.id === id);
+    if (!ev) { li.remove(); return; }
+    if (ui.only && !ev.custom && !(id in state.picks)) { renderCatalog(); return; }
+    const tmp = document.createElement('ul');
+    tmp.innerHTML = rowHTML(ev);
+    const focusSel = document.activeElement && li.contains(document.activeElement)
+      ? (document.activeElement.dataset.form ? `[data-form="${document.activeElement.dataset.form}"]` : '.ev-input')
+      : null;
+    li.replaceWith(tmp.firstElementChild);
+    if (focusSel) $(`#catalog .ev[data-id="${CSS.escape(id)}"] ${focusSel}`)?.focus();
+  }
+
+  function refreshCounts() {
+    const n = countOf(state);
+    $('#bar-num').textContent = n;
+    $('#tab-count').textContent = n;
+    $('#btn-share').disabled = n === 0;
+  }
+
+  function onChanged() {
+    saveState();
+    refreshCounts();
+    if (!$('#panel-summary').hidden) renderPreview();
+  }
+
+  function renderPreview() {
+    $('#preview').innerHTML = summaryHTML(state, { shared: false });
+  }
+
+  function setTab(name) {
+    const isPick = name === 'pick';
+    $('#tab-pick').setAttribute('aria-selected', isPick);
+    $('#tab-summary').setAttribute('aria-selected', !isPick);
+    $('#panel-pick').hidden = !isPick;
+    $('#panel-summary').hidden = isPick;
+    if (!isPick) renderPreview();
+  }
+
+  function toast(msg) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => { el.hidden = true; }, 2200);
+  }
+
+  async function openShare() {
+    const n = countOf(state);
+    if (!n) return;
+    const token = await encodeShare(state);
+    const url = new URL(sharePath(n), ROOT).href + '#d=' + token;
+    const title = `${state.name ? state.name + 'さんは' : ''}${YEAR}年、${n}イベントに参加しました`;
+    const text = `${YEAR}年はラブライブ!関連のイベントに ${n} 回参加しました!`;
+
+    $('#share-url').value = url;
+    $('#share-og').src = new URL(ogImagePath(n), ROOT).href;
+    $('#share-og-title').textContent = `${YEAR}年は${n}イベントに参加しました|${SITE_NAME}`;
+    $('#share-og-host').textContent = ROOT.host || 'localhost';
+    $('#share-warn').hidden = url.length < 4000;
+    $('#link-open').href = url;
+    $('#link-x').href = 'https://x.com/intent/post?' + new URLSearchParams({ text, url, hashtags: HASHTAG });
+
+    const native = $('#btn-native');
+    native.hidden = typeof navigator.share !== 'function';
+    native.onclick = () => navigator.share({ title, text: `${text} #${HASHTAG}`, url }).catch(() => {});
+
+    $('#share-dialog').showModal();
+  }
+
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const input = $('#share-url');
+      input.focus();
+      input.select();
+      document.execCommand('copy');
+    }
+    toast('URL をコピーしました');
+  }
+
+  function initEdit() {
+    loadState();
+    // カタログから消えたIDは掃除しておく(カタログが読めなかったときは触らない)
+    if (catalog.length) {
+      for (const id of Object.keys(state.picks)) if (!catalogById.has(id)) delete state.picks[id];
+    }
+
+    $('#f-name').value = state.name;
+    $('#f-comment').value = state.comment;
+    $('#f-name').addEventListener('input', (e) => { state.name = clip(e.target.value, 20); onChanged(); });
+    $('#f-comment').addEventListener('input', (e) => { state.comment = clip(e.target.value, 80); onChanged(); });
+
+    const form = $('#add-form');
+    form.elements.series.innerHTML = SERIES.map((s) => `<option value="${s.key}">${esc(s.label)}</option>`).join('');
+    form.elements.series.value = 'cast';
+    form.elements.form.innerHTML = FORMS.map((f) => `<option value="${f.key}">${f.label}</option>`).join('');
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (state.customs.length >= MAX_CUSTOM) { toast(`自分で追加できるのは${MAX_CUSTOM}件までです`); return; }
+      const fd = new FormData(form);
+      const date = String(fd.get('date'));
+      const title = clip(fd.get('title'), 80);
+      if (!isValidDate(date)) { toast(`${YEAR}年の日付を入力してください`); return; }
+      if (!title) return;
+      state.customs.push({
+        uid: 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        date, title,
+        series: SERIES_BY_KEY[fd.get('series')] ? fd.get('series') : 'other',
+        venue: clip(fd.get('venue'), 40),
+        form: FORM_BY_KEY[fd.get('form')] ? fd.get('form') : 'g',
+      });
+      form.elements.title.value = '';
+      form.elements.venue.value = '';
+      renderChips();
+      renderCatalog();
+      onChanged();
+      toast('追加しました');
+    });
+
+    $('#series-chips').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-series]');
+      if (!btn) return;
+      ui.series = btn.dataset.series;
+      renderChips();
+      renderCatalog();
+    });
+    $('#f-search').addEventListener('input', (e) => { ui.query = e.target.value; renderCatalog(); });
+    $('#f-only').addEventListener('change', (e) => { ui.only = e.target.checked; renderCatalog(); });
+
+    const box = $('#catalog');
+    box.addEventListener('change', (e) => {
+      const input = e.target.closest('.ev-input');
+      if (!input) return;
+      const id = input.dataset.id;
+      if (input.checked) state.picks[id] = 'g'; else delete state.picks[id];
+      refreshRow(id);
+      onChanged();
+    });
+    box.addEventListener('click', (e) => {
+      const seg = e.target.closest('[data-form]');
+      if (seg) {
+        const id = seg.dataset.id;
+        const custom = state.customs.find((c) => c.uid === id);
+        if (custom) custom.form = seg.dataset.form; else if (id in state.picks) state.picks[id] = seg.dataset.form;
+        refreshRow(id);
+        onChanged();
+        return;
+      }
+      const del = e.target.closest('[data-del]');
+      if (del) {
+        state.customs = state.customs.filter((c) => c.uid !== del.dataset.del);
+        renderChips();
+        renderCatalog();
+        onChanged();
+      }
+    });
+
+    $('#tab-pick').addEventListener('click', () => setTab('pick'));
+    $('#tab-summary').addEventListener('click', () => setTab('summary'));
+    $('#btn-share').addEventListener('click', openShare);
+    $('#btn-copy').addEventListener('click', () => copyText($('#share-url').value));
+    $('#share-url').addEventListener('focus', (e) => e.target.select());
+    $('#share-dialog').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
+    $('#btn-reset').addEventListener('click', () => {
+      if (!confirm('入力した内容をすべて消去します。よろしいですか?')) return;
+      applyData({});
+      $('#f-name').value = '';
+      $('#f-comment').value = '';
+      renderChips();
+      renderCatalog();
+      onChanged();
+    });
+
+    renderChips();
+    renderCatalog();
+    refreshCounts();
+    $('#edit').hidden = false;
+  }
+
+  /* ---------- 閲覧モード ---------- */
+
+  async function initView(token) {
+    $('#link-make').href = ROOT.href;
+    let data;
+    try {
+      data = await decodeShare(token);
+    } catch {
+      $('#shared').innerHTML = `<div class="card empty"><p class="empty-title">まとめを読み込めませんでした</p>
+        <p>URL が途中で切れているか、お使いのブラウザが対応していない可能性があります。</p></div>`;
+      $('#btn-import').hidden = true;
+      $('#view').hidden = false;
+      return;
+    }
+    const n = countOf(data);
+    document.title = `${data.name ? data.name + 'さんの' : ''}${YEAR}年 参加イベントまとめ(${n}件)|${SITE_NAME}`;
+    $('#shared').innerHTML = summaryHTML(data, { shared: true });
+    $('#btn-import').addEventListener('click', () => {
+      let has = false;
+      try { has = countOf(sanitize(JSON.parse(localStorage.getItem(STORE_KEY) || 'null'))) > 0; } catch { /* なし */ }
+      if (has && !confirm('この端末で作成中のリストを、このまとめの内容で置き換えます。よろしいですか?')) return;
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(data)); } catch { /* 保存できない場合もトップへ */ }
+      location.href = ROOT.href;
+    });
+    $('#view').hidden = false;
+  }
+
+  /* ---------- 起動 ---------- */
+
+  async function boot() {
+    try {
+      const res = await fetch(new URL(`data/events-${YEAR}.json`, ROOT));
+      if (res.ok) catalog = (await res.json()).events || [];
+    } catch { /* カタログなしでも手入力で使える */ }
+    catalogById = new Map(catalog.map((ev) => [ev.id, ev]));
+
+    const token = shareToken();
+    if (token) {
+      await initView(token);
+    } else if (location.pathname.replace(/index\.html$/, '') !== ROOT.pathname) {
+      location.replace(ROOT.href); // 共有用ページにデータなしで来たらトップへ
+    } else {
+      initEdit();
+    }
+  }
+
+  window.addEventListener('hashchange', () => location.reload());
+  boot();
+})();

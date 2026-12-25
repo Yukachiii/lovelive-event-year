@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!--OGP:START (tools/build-share.mjs が書き換えます)-->
+<title>2026年は216イベントに参加しました|わたしのラブライブ!2026</title>
+<meta name="description" content="ラブライブ!シリーズ関連のライブ・イベント参加まとめ。開くと、参加したイベントの一覧が見られます。">
+<meta name="robots" content="noindex">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="ja_JP">
+<meta property="og:site_name" content="わたしのラブライブ!2026">
+<meta property="og:title" content="2026年は216イベントに参加しました|わたしのラブライブ!2026">
+<meta property="og:description" content="ラブライブ!シリーズ関連のライブ・イベント参加まとめ。開くと、参加したイベントの一覧が見られます。">
+<meta property="og:url" content="https://yukachiii.github.io/lovelive-event-year/s/216/">
+<meta property="og:image" content="https://yukachiii.github.io/lovelive-event-year/assets/ogp/n/216.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="2026年は216イベントに参加しました|わたしのラブライブ!2026">
+<meta name="twitter:description" content="ラブライブ!シリーズ関連のライブ・イベント参加まとめ。開くと、参加したイベントの一覧が見られます。">
+<meta name="twitter:image" content="https://yukachiii.github.io/lovelive-event-year/assets/ogp/n/216.png">
+<!--OGP:END-->
+<meta name="theme-color" content="#1b1642">
+<link rel="icon" href="../../assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap">
+<link rel="stylesheet" href="../../assets/style.css">
+</head>
+<body>
+<noscript><p class="noscript">このサイトの表示には JavaScript が必要です。</p></noscript>
+
+<!-- ===== 編集モード ===== -->
+<div id="edit" hidden>
+  <header class="hero">
+    <div class="hero-inner">
+      <p class="hero-eyebrow">今年の現場、ふりかえろう</p>
+      <h1 class="hero-title"><span>わたしの</span><span>ラブライブ!<span class="hero-year">2026</span></span></h1>
+      <p class="hero-lead">参加したライブ・イベントにチェックを入れるだけ。<br>まとめページを URL ひとつでシェアできます。</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="card profile" aria-label="プロフィール">
+      <label class="field">
+        <span class="field-label">なまえ <small>(任意・20文字まで)</small></span>
+        <input id="f-name" type="text" maxlength="20" autocomplete="nickname" placeholder="例:ゆか">
+      </label>
+      <label class="field">
+        <span class="field-label">ひとこと <small>(任意・80文字まで)</small></span>
+        <input id="f-comment" type="text" maxlength="80" placeholder="例:今年もたくさんの「大好き」をありがとう!">
+      </label>
+    </section>
+
+    <div class="tabs" role="tablist" aria-label="表示切り替え">
+      <button class="tab" role="tab" id="tab-pick" aria-controls="panel-pick" aria-selected="true">イベントを選ぶ</button>
+      <button class="tab" role="tab" id="tab-summary" aria-controls="panel-summary" aria-selected="false">まとめを見る <span class="tab-count" id="tab-count">0</span></button>
+    </div>
+
+    <section id="panel-pick" role="tabpanel" aria-labelledby="tab-pick">
+      <div class="filters">
+        <div class="chips" id="series-chips" role="group" aria-label="シリーズで絞り込み"></div>
+        <div class="filter-row">
+          <input id="f-search" type="search" placeholder="イベント名・会場・キャスト名で検索" aria-label="イベントを検索">
+          <label class="check-inline"><input id="f-only" type="checkbox"> 選択済みだけ</label>
+        </div>
+      </div>
+
+      <details class="card add" id="add-box">
+        <summary>リストにないイベントを追加する</summary>
+        <form id="add-form" class="add-form">
+          <label class="field">
+            <span class="field-label">日付</span>
+            <input name="date" type="date" min="2026-01-01" max="2026-12-31" required>
+          </label>
+          <label class="field field-wide">
+            <span class="field-label">イベント名</span>
+            <input name="title" type="text" maxlength="80" required placeholder="例:○○ バースデーイベント 昼の部">
+          </label>
+          <label class="field">
+            <span class="field-label">カテゴリ</span>
+            <select name="series"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">会場 <small>(任意)</small></span>
+            <input name="venue" type="text" maxlength="40" placeholder="例:Zepp Haneda">
+          </label>
+          <label class="field">
+            <span class="field-label">参加のしかた</span>
+            <select name="form"></select>
+          </label>
+          <button class="btn btn-primary" type="submit">追加する</button>
+        </form>
+      </details>
+
+      <p class="list-note" id="list-note"></p>
+      <div id="catalog" class="catalog" aria-live="polite"></div>
+    </section>
+
+    <section id="panel-summary" role="tabpanel" aria-labelledby="tab-summary" hidden>
+      <div id="preview"></div>
+    </section>
+
+    <footer class="foot">
+      <p>入力内容はこの端末のブラウザにだけ保存されます。<button class="linklike" id="btn-reset" type="button">すべてリセット</button></p>
+      <p>ラブライブ!シリーズのファンが作った非公式サイトです。公式・関係各社とは関係ありません。イベント情報に誤りや抜けがある場合があります。</p>
+    </footer>
+  </main>
+
+  <div class="bar">
+    <div class="bar-inner">
+      <p class="bar-count"><b id="bar-num">0</b><span>件 選択中</span></p>
+      <button class="btn btn-primary btn-lg" id="btn-share" type="button" disabled>シェアする</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== 閲覧モード(共有URL) ===== -->
+<div id="view" hidden>
+  <main class="wrap wrap-view">
+    <div id="shared"></div>
+    <div class="view-actions">
+      <a class="btn btn-primary btn-lg" id="link-make" href="../../">自分のまとめを作る</a>
+      <button class="btn btn-ghost" id="btn-import" type="button">このリストをもとに編集する</button>
+    </div>
+    <footer class="foot">
+      <p>ラブライブ!シリーズのファンが作った非公式サイトです。公式・関係各社とは関係ありません。</p>
+    </footer>
+  </main>
+</div>
+
+<!-- ===== シェアダイアログ ===== -->
+<dialog id="share-dialog" class="dialog" aria-labelledby="share-title">
+  <form method="dialog" class="dialog-head">
+    <h2 id="share-title">まとめをシェア</h2>
+    <button class="icon-btn" aria-label="閉じる">×</button>
+  </form>
+  <div class="dialog-body">
+    <p class="dialog-lead">SNS に貼ると、こんなプレビューが表示されます。</p>
+    <div class="og-preview">
+      <img id="share-og" alt="リンクプレビュー画像" width="1200" height="630">
+      <div class="og-preview-text">
+        <b id="share-og-title"></b>
+        <span id="share-og-host"></span>
+      </div>
+    </div>
+    <label class="field">
+      <span class="field-label">共有URL</span>
+      <div class="copy-row">
+        <input id="share-url" type="text" readonly>
+        <button class="btn btn-primary" id="btn-copy" type="button">コピー</button>
+      </div>
+    </label>
+    <p class="dialog-warn" id="share-warn" hidden>URL が長いため、アプリによっては送信できない場合があります。</p>
+    <div class="share-actions">
+      <a class="btn btn-dark" id="link-x" target="_blank" rel="noopener">X にポストする</a>
+      <button class="btn btn-ghost" id="btn-native" type="button" hidden>ほかのアプリで共有</button>
+      <a class="btn btn-ghost" id="link-open" target="_blank" rel="noopener">まとめページを開く</a>
+    </div>
+    <p class="dialog-note">リストの内容は URL の中に入っています。サーバーには送信・保存されません。</p>
+  </div>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="../../assets/app.js"></script>
+</body>
+</html>
