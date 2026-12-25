@@ -13,7 +13,7 @@
   // 写真入りのリンクプレビューと集計を受け持つサーバー (server/ のプログラム)。
   // url が空のあいだは、どちらの機能も画面に出さない。url は https で、末尾は「/」。
   const SERVER = {
-    url: '',
+    url: 'https://desktop-1p44dsk.tail611186.ts.net/llcard/',
     cards: true,          // 写真入りのリンクプレビュー
     stats: true,          // みんなの集計とランキング
     statsDefault: false,  // 「集計に参加する」を最初からチェック済みにするか
