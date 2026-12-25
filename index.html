@@ -166,29 +166,31 @@
         <label class="btn btn-ghost photo-pick"><input id="card-file" class="visually-hidden" type="file" accept="image/*"><span id="card-pick-label">背景を自分の写真にする</span></label>
         <button class="linklike" id="card-clear" type="button" hidden>写真を外す</button>
       </div>
+      <p class="dialog-note" id="card-note"></p>
       <div class="photo-opts" id="card-opts" hidden>
-        <p class="dialog-note">画像をドラッグすると、写真の見える位置を動かせます。</p>
         <label class="photo-row">
           <span class="filter-label">写真の暗さ</span>
           <input id="card-dim" type="range" min="0" max="85" value="45">
         </label>
-        <button class="btn btn-primary" id="card-upload" type="button">写真入りのリンクを作る</button>
-        <p class="dialog-note" id="card-note"></p>
+        <p class="dialog-note">画像をドラッグすると、写真の見える位置を動かせます。</p>
         <p class="dialog-status" id="card-status" role="status"></p>
+        <button class="btn btn-ghost" id="card-retry" type="button" hidden>もう一度送る</button>
       </div>
     </div>
-    <label class="field">
-      <span class="field-label">共有URL</span>
-      <div class="copy-row">
-        <input id="share-url" type="text" readonly>
-        <button class="btn btn-primary" id="btn-copy" type="button">コピー</button>
+    <div class="share-out" id="share-out">
+      <label class="field">
+        <span class="field-label">共有URL</span>
+        <div class="copy-row">
+          <input id="share-url" type="text" readonly>
+          <button class="btn btn-primary" id="btn-copy" type="button">コピー</button>
+        </div>
+      </label>
+      <p class="dialog-warn" id="share-warn" hidden>URL が長いため、アプリによっては送信できない場合があります。</p>
+      <div class="share-actions">
+        <a class="btn btn-dark" id="link-x" target="_blank" rel="noopener">X にポストする</a>
+        <button class="btn btn-ghost" id="btn-native" type="button" hidden>ほかのアプリで共有</button>
+        <a class="btn btn-ghost" id="link-open" target="_blank" rel="noopener">まとめページを開く</a>
       </div>
-    </label>
-    <p class="dialog-warn" id="share-warn" hidden>URL が長いため、アプリによっては送信できない場合があります。</p>
-    <div class="share-actions">
-      <a class="btn btn-dark" id="link-x" target="_blank" rel="noopener">X にポストする</a>
-      <button class="btn btn-ghost" id="btn-native" type="button" hidden>ほかのアプリで共有</button>
-      <a class="btn btn-ghost" id="link-open" target="_blank" rel="noopener">まとめページを開く</a>
     </div>
     <!-- 集計への参加 (SERVER.url を設定したときだけ出る) -->
     <div class="share-stats" id="share-stats" hidden>

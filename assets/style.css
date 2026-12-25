@@ -381,6 +381,8 @@ input::placeholder { color: #a9a6bd; }
 .og-preview canvas { display: block; width: 100%; height: auto; touch-action: none; cursor: grab; }
 .og-preview canvas.is-dragging { cursor: grabbing; }
 .photo-card, .photo-opts, .share-stats { display: grid; gap: 10px; }
+.share-out { display: grid; gap: 14px; transition: opacity .15s; }
+.share-out[inert] { opacity: .45; }
 .photo-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .photo-row input[type="range"] { flex: 1; min-width: 120px; accent-color: var(--brand); }
 .photo-pick { position: relative; }

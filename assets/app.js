@@ -878,19 +878,52 @@
 
   /* ---------- 写真入りのリンクプレビュー (サーバーがあるときだけ) ----------
      リンクプレビューの画像は先に作ってあり、Pages だけでは人ごとに変えられない。
-     写真を選んだ人は、同じデザインで背景だけ写真にした画像をブラウザで描いてサーバーに預け、
-     サーバーのリンク (写真入りの OGP を返して、このサイトへ転送する) をシェアする。
-     「写真入りのリンクを作る」を押すまで、写真はこの端末の外に出ない。 */
+     写真を選ぶと、同じデザインで背景だけ写真にした画像をブラウザで描いてサーバーに預け、
+     共有 URL をサーバーのリンク (写真入りの OGP を返して、このサイトへ転送する) に切り替える。
+     位置や暗さを直したときは送り直し、まだ使っていない前の画像は消してもらう。 */
   const PHOTO_KEY = 'llyear2026:photo';
   const CARD_W = 1200;
   const CARD_H = 630;
   const CARD_MAX_BYTES = 480000; // サーバー側の上限 (500KB) より少し小さく
   const CARD_FONT = '"M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif';
-  const card = { photo: null, stamp: 0, dim: 45, ox: 0.5, oy: 0.5, linkId: '', linkSig: '' };
+  const CARD_KEY = 'llyear2026:card'; // 作った写真入りリンクの控え (開き直したときに送り直さないため)
+  const card = {
+    photo: null, stamp: '', dim: 45, ox: 0.5, oy: 0.5,
+    linkId: '', linkKey: '', linkSig: '', linkUsed: false, // 作ったリンク / 消すための合言葉 / そのときの見た目 / もうシェアに使ったか
+    timer: null, busy: false, again: false, failed: '',    // 送信の進み具合
+  };
 
+  /** 写真を見分ける目印 (端末に残した縮小画像から作るので、読み込み直しても変わらない) */
+  const photoStamp = (dataUrl) => `${dataUrl.length}:${dataUrl.slice(-32)}`;
   /** 画像に描かれる内容の指紋。作ったリンクが今の見た目と合っているかを確かめるのに使う */
   const cardSig = () => JSON.stringify([share?.n, state.name, card.stamp, card.dim, card.ox.toFixed(3), card.oy.toFixed(3)]);
   const cardLinkValid = () => HAS_CARDS && !!card.photo && !!card.linkId && card.linkSig === cardSig();
+
+  function saveCardLink() {
+    try {
+      if (!card.linkId) localStorage.removeItem(CARD_KEY);
+      else localStorage.setItem(CARD_KEY, JSON.stringify({ id: card.linkId, key: card.linkKey, sig: card.linkSig, used: card.linkUsed, dim: card.dim, ox: card.ox, oy: card.oy }));
+    } catch { /* 控えを残せなくても、今回のシェアには使える */ }
+  }
+  function loadCardLink() {
+    try {
+      const v = JSON.parse(localStorage.getItem(CARD_KEY) || 'null');
+      if (!v || !/^[A-Za-z0-9_-]{16}$/.test(v.id)) return;
+      const unit = (x, def) => (Number.isFinite(x) ? Math.min(1, Math.max(0, x)) : def);
+      Object.assign(card, {
+        linkId: v.id, linkKey: typeof v.key === 'string' ? v.key : '', linkSig: String(v.sig || ''), linkUsed: !!v.used,
+        dim: Number.isFinite(v.dim) ? Math.min(85, Math.max(0, v.dim)) : 45, ox: unit(v.ox, 0.5), oy: unit(v.oy, 0.5),
+      });
+    } catch { /* 控えが壊れていたら作り直す */ }
+  }
+  /** 作ったリンクを手放す。まだシェアに使っていなければ、サーバーの画像も消してもらう */
+  function dropCardLink() {
+    if (card.linkId && card.linkKey && !card.linkUsed) {
+      fetch(api(`api/cards/${card.linkId}?key=${encodeURIComponent(card.linkKey)}`), { method: 'DELETE', keepalive: true }).catch(() => {});
+    }
+    Object.assign(card, { linkId: '', linkKey: '', linkSig: '', linkUsed: false });
+    saveCardLink();
+  }
 
   const loadImage = (src) => new Promise((resolve, reject) => {
     const img = new Image();
@@ -911,7 +944,7 @@
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       const dataUrl = c.toDataURL('image/jpeg', 0.86);
       card.photo = await loadImage(dataUrl);
-      card.stamp = Date.now();
+      card.stamp = photoStamp(dataUrl);
       card.ox = 0.5;
       card.oy = 0.5;
       try { localStorage.setItem(PHOTO_KEY, dataUrl); } catch { /* 容量オーバーでも今回の表示には使える */ }
@@ -987,40 +1020,47 @@
     shadow(false);
   }
 
-  /** 写真があるかどうかで、プレビューと操作の見せ方を切り替える */
+  /** 写真とリンクの状態に合わせて、プレビュー・操作・共有先を切り替える */
   function renderCard() {
     const has = !!card.photo;
+    const valid = cardLinkValid();
+    const pending = has && !valid && !card.failed; // 写真入りのリンクを準備中
     $('#share-og').hidden = has;
     $('#card-canvas').hidden = !has;
     $('#card-pick-label').textContent = has ? '写真を変える' : '背景を自分の写真にする';
     $('#card-clear').hidden = !has;
     $('#card-opts').hidden = !has;
+    $('#card-retry').hidden = !(has && card.failed);
+    // 準備中に写真なしのリンクをシェアしてしまわないよう、共有の欄とボタンを止めておく
+    $('#share-out').toggleAttribute('inert', pending);
     if (has) {
       $('#card-dim').value = card.dim;
-      $('#card-note').textContent = `押すと、この画像を ${new URL(SERVER.url).host} に送って保存します。リンクを知っている人は誰でもこの画像を見られます。`;
       drawCard();
-      $('#card-status').textContent = cardLinkValid()
-        ? '写真入りのリンクになっています。下の URL やボタンでシェアできます。'
-        : card.linkId
-          ? '内容が変わったので、もう一度「写真入りのリンクを作る」を押してください。いまは写真なしのリンクです。'
-          : 'いまは写真なしのリンクです。「写真入りのリンクを作る」を押すと、このプレビューで表示されます。';
-    } else {
-      $('#card-status').textContent = '';
     }
+    $('#card-status').textContent = !has ? ''
+      : valid ? '写真入りのリンクになりました。下の URL やボタンでシェアできます。'
+        : card.failed === 'limit' ? '送信の回数が上限に達しました。いまは写真なしのリンクです。しばらくしてから「もう一度送る」を押してください。'
+          : card.failed ? 'サーバーに送れませんでした。いまは写真なしのリンクです。'
+            : '写真入りのリンクを作っています…';
     applyShareTargets();
   }
 
   async function openCard() {
     $('#photo-card').hidden = false;
+    $('#card-note').textContent = `選んだ写真を背景にした画像は ${new URL(SERVER.url).host} に送られ、リンクを知っている人は誰でも見られます。`;
     if (!card.photo) {
       try {
         const saved = localStorage.getItem(PHOTO_KEY);
-        if (saved) { card.photo = await loadImage(saved); card.stamp = saved.length; }
+        if (saved) {
+          card.photo = await loadImage(saved);
+          card.stamp = photoStamp(saved);
+          loadCardLink();
+        }
       } catch { /* 保存した写真が読めなくても続行 */ }
     }
     // 文字のフォントを先に読み込んでから描く (読めなければ端末のフォントで描く)
     if (card.photo) await loadCardFont();
-    renderCard();
+    queueCardUpload(0);
   }
   const loadCardFont = () => document.fonts.load(`800 40px ${CARD_FONT}`, `${SITE_NAME}さんは年、関連のイベントに参加しました0123456789`).catch(() => {});
 
@@ -1033,29 +1073,38 @@
     return null;
   }
 
-  async function uploadCard() {
-    const btn = $('#card-upload');
-    const status = $('#card-status');
-    btn.disabled = true;
-    status.textContent = '送信しています…';
+  /** 写真入りのリンクを今の見た目に合わせる。操作が続いているあいだは、落ち着くまで待ってから送る */
+  function queueCardUpload(delay) {
+    clearTimeout(card.timer);
+    card.failed = '';
+    renderCard();
+    if (card.photo && !cardLinkValid()) card.timer = setTimeout(runCardUpload, delay);
+  }
+  async function runCardUpload() {
+    if (card.busy) { card.again = true; return; } // 送っている最中に変更があった。終わったらもう一度送る
+    card.again = false;
+    if (!card.photo || !share || cardLinkValid()) { renderCard(); return; }
+    card.busy = true;
     const sig = cardSig();
     try {
       const blob = await cardBlob();
       if (!blob) throw new Error('too large');
-      const res = await fetch(api(`api/cards?n=${share.n}`), { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+      const query = new URLSearchParams({ n: share.n });
+      if (card.linkId && card.linkKey && !card.linkUsed) { query.set('replace', card.linkId); query.set('key', card.linkKey); }
+      const res = await fetch(api(`api/cards?${query}`), { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
       if (!res.ok) throw Object.assign(new Error('refused'), { status: res.status });
-      const { id } = await res.json();
-      if (!/^[A-Za-z0-9_-]{16}$/.test(id)) throw new Error('bad reply');
-      card.linkId = id;
-      card.linkSig = sig;
-      renderCard();
+      const data = await res.json();
+      if (!/^[A-Za-z0-9_-]{16}$/.test(data.id)) throw new Error('bad reply');
+      Object.assign(card, { linkId: data.id, linkKey: typeof data.key === 'string' ? data.key : '', linkSig: sig, linkUsed: false });
+      saveCardLink();
+      if (!card.photo) dropCardLink(); // 送っているあいだに写真が外された
     } catch (err) {
-      status.textContent = err.status === 429
-        ? '送信の回数が上限に達しました。しばらくしてから試してください。写真なしのリンクはそのまま使えます。'
-        : 'サーバーに送れませんでした。写真なしのリンクはそのまま使えます。';
-    } finally {
-      btn.disabled = false;
+      card.failed = err.status === 429 ? 'limit' : 'error';
     }
+    card.busy = false;
+    if (card.again && !card.failed) { runCardUpload(); return; }
+    card.again = false;
+    renderCard();
   }
 
   function initCard() {
@@ -1063,24 +1112,37 @@
       const file = e.target.files[0];
       e.target.value = '';
       if (!file) return;
+      $('#share-out').toggleAttribute('inert', true); // 読み込んでいるあいだに、写真なしのリンクをシェアしてしまわないように
       try {
         await setPhoto(file);
         await loadCardFont();
       } catch {
         toast('この写真は読み込めませんでした');
+        renderCard();
         return;
       }
-      renderCard();
+      queueCardUpload(0);
     });
     $('#card-clear').addEventListener('click', () => {
+      clearTimeout(card.timer);
       card.photo = null;
-      card.linkId = '';
+      card.failed = '';
+      dropCardLink();
       try { localStorage.removeItem(PHOTO_KEY); } catch { /* 続行 */ }
       renderCard();
       $('#card-file').focus();
     });
-    $('#card-dim').addEventListener('input', (e) => { card.dim = +e.target.value; renderCard(); });
-    $('#card-upload').addEventListener('click', uploadCard);
+    $('#card-dim').addEventListener('input', (e) => { card.dim = +e.target.value; queueCardUpload(900); });
+    $('#card-retry').addEventListener('click', () => queueCardUpload(0));
+
+    // 写真入りのリンクをシェアに使ったら、あとで位置などを直しても、その画像は消さずに残す
+    const markUsed = () => {
+      if (!cardLinkValid() || card.linkUsed) return;
+      card.linkUsed = true;
+      saveCardLink();
+    };
+    $('#share-out').addEventListener('click', (e) => { if (e.target.closest('#btn-copy, #link-x, #btn-native, #link-open')) markUsed(); }, true);
+    $('#share-url').addEventListener('copy', markUsed);
 
     // ドラッグで写真の見える位置を動かす
     const canvas = $('#card-canvas');
@@ -1099,7 +1161,7 @@
       if (slackX < -1) card.ox = Math.min(1, Math.max(0, card.ox + ((e.clientX - drag.x) * k) / slackX));
       if (slackY < -1) card.oy = Math.min(1, Math.max(0, card.oy + ((e.clientY - drag.y) * k) / slackY));
       drag = { x: e.clientX, y: e.clientY };
-      renderCard();
+      queueCardUpload(900);
     });
     const endDrag = () => { drag = null; canvas.classList.remove('is-dragging'); };
     canvas.addEventListener('pointerup', endDrag);

@@ -52,7 +52,7 @@ const CARD_W = 1200;
 const CARD_H = 630;
 const MAX_IMAGE_BYTES = int('MAX_IMAGE_BYTES', 500_000);
 const MAX_CARDS = int('MAX_CARDS', 2000);            // これを超えたら古い画像から消す
-const UPLOADS_PER_HOUR = int('UPLOADS_PER_HOUR', 10);  // 1つの IP から
+const UPLOADS_PER_HOUR = int('UPLOADS_PER_HOUR', 30);  // 1つの IP から
 const UPLOADS_PER_DAY = int('UPLOADS_PER_DAY', 1000);  // 全体で
 const STATS_PER_HOUR = int('STATS_PER_HOUR', 60);      // 1つの IP から
 const MAX_DEVICES = int('MAX_DEVICES', 100_000);
@@ -161,13 +161,19 @@ for (const name of await readdir(CARD_DIR)) {
 }
 const cardFile = (id) => path.join(CARD_DIR, `${id}.jpg`);
 
+// 画像を預けた端末が、使わなかった画像を消すための合言葉 (メモリ上だけ。再起動で消える)
+const cardKeys = new Map();
+const ownsCard = (id, key) => ID_RE.test(id || '') && cardKeys.has(id) && sameSecret(key, cardKeys.get(id));
+async function removeCard(id) {
+  cards.delete(id);
+  cardKeys.delete(id);
+  await unlink(cardFile(id)).catch(() => {});
+}
+
 async function evictOldCards() {
   if (cards.size <= MAX_CARDS) return;
   const oldest = [...cards].sort((a, b) => a[1] - b[1]).slice(0, cards.size - MAX_CARDS);
-  for (const [id] of oldest) {
-    cards.delete(id);
-    await unlink(cardFile(id)).catch(() => {});
-  }
+  for (const [id] of oldest) await removeCard(id);
 }
 
 const countOf = (text) => (/^[1-9][0-9]{0,3}$/.test(text || '') ? Number(text) : 0);
@@ -182,11 +188,22 @@ async function uploadCard(req, url) {
   const size = jpegSize(body);
   if (!size || size.w !== CARD_W || size.h !== CARD_H) throw new HttpError(422, 'not a card image');
   const id = randomBytes(12).toString('base64url');
+  const key = randomBytes(18).toString('base64url');
   await writeFile(cardFile(id), body, { flag: 'wx' });
   cards.set(id, Date.now());
+  cardKeys.set(id, key);
+  // 写真の位置などを直して送り直したときは、まだ誰にも見せていない前の画像を消す
+  const old = url.searchParams.get('replace');
+  if (ownsCard(old, url.searchParams.get('key'))) await removeCard(old);
   await evictOldCards();
   console.log(`card ${id} saved (${body.length} bytes, ${cards.size} cards)`);
-  return { id, url: `${PUBLIC_URL}c/${id}/${n}` };
+  return { id, key, url: `${PUBLIC_URL}c/${id}/${n}` };
+}
+
+async function deleteCard(id, url) {
+  if (!ownsCard(id, url.searchParams.get('key'))) throw new HttpError(404, 'not found');
+  await removeCard(id);
+  return { ok: true };
 }
 
 /** 共有リンクの行き先。OGP を読むのはリンクプレビューを作る側で、人が開いたらサイトのまとめページへ移す */
@@ -352,12 +369,13 @@ async function route(req, res) {
 
   if (p.startsWith('api/')) {
     if (method === 'OPTIONS') {
-      send(res, 204, '', { ...cors, 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' });
+      send(res, 204, '', { ...cors, 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400' });
       return;
     }
     // ブラウザからの書き込みは、サイトのページからのものだけ受ける
-    if (method === 'POST' && origin && !ALLOW_ORIGINS.has(origin)) throw new HttpError(403, 'origin not allowed');
+    if (method !== 'GET' && origin && !ALLOW_ORIGINS.has(origin)) throw new HttpError(403, 'origin not allowed');
     if (p === 'api/cards' && method === 'POST') { send(res, 201, await uploadCard(req, url), cors); return; }
+    if (p.startsWith('api/cards/') && method === 'DELETE') { send(res, 200, await deleteCard(p.slice('api/cards/'.length), url), cors); return; }
     if (p === 'api/stats' && method === 'POST') { send(res, 200, await submitStats(req), cors); return; }
     if (p === 'api/stats' && method === 'GET') { send(res, 200, await readStats(), { ...cors, 'Cache-Control': 'public, max-age=60' }); return; }
     throw new HttpError(404, 'not found');
