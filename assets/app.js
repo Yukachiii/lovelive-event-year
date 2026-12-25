@@ -829,13 +829,12 @@
     $('#link-open').href = url;
     $('#link-x').href = 'https://x.com/intent/post?' + new URLSearchParams({ text, url, hashtags: HASHTAG });
 
-    const native = $('#btn-native');
-    native.hidden = typeof navigator.share !== 'function';
-    native.onclick = () => navigator.share({ title, text: `${text} #${HASHTAG}`, url }).catch(() => {});
+    $('#btn-native').hidden = typeof navigator.share !== 'function';
+    card.url = url;
+    card.title = title;
+    card.text = `${text} #${HASHTAG}`;
 
     $('#share-dialog').showModal();
-    card.url = url;
-    card.text = `${text} #${HASHTAG}`;
     await openCard();
   }
 
@@ -850,7 +849,7 @@
     { key: 'square', label: '正方形', w: 1080, h: 1080, u: 1.05 },
     { key: 'tall', label: '縦長', w: 1080, h: 1920, u: 1.2 },
   ];
-  const card = { shape: 'wide', dim: 45, ox: 0.5, oy: 0.5, photo: null, url: '', text: '' };
+  const card = { shape: 'wide', dim: 45, ox: 0.5, oy: 0.5, photo: null, url: '', title: '', text: '' };
   const CARD_FONT = '"M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif';
 
   const loadImage = (src) => new Promise((resolve, reject) => {
@@ -1070,17 +1069,21 @@
     $('#share-og-text').hidden = has;
     $('#shareimg-canvas').hidden = !has;
     $('#share-lead').textContent = has
-      ? '写真入りの画像は、保存して投稿に添付してください。URL だけを貼ったときに自動で出る画像は、写真なしのままです。'
+      ? 'この画像を付けてポストできます。URL を貼ると自動で出るカードには写真を入れられないので、画像として投稿に添付します。'
       : 'SNS に貼ると、こんなプレビューが表示されます。';
     $('#shareimg-pick-label').textContent = has ? '写真を変える' : '背景を自分の写真にする';
     $('#shareimg-clear').hidden = !has;
     $('#shareimg-opts').hidden = !has;
+    // 写真があるときは、ポスト・共有のボタンが画像も一緒に渡す
+    $('#link-x').textContent = has && CAN_COPY_IMAGE ? '画像をコピーして X にポストする' : 'X にポストする';
+    const hint = $('#share-x-hint');
+    hint.hidden = !has;
+    hint.textContent = CAN_COPY_IMAGE ? X_HINT : X_HINT_SAVE;
+    $('#btn-native').textContent = has && canShareImage() ? '画像つきでほかのアプリに共有' : 'ほかのアプリで共有';
     if (!has) return;
     $('#shareimg-shape').innerHTML = SHAPES.map((x) => `
       <button type="button" data-shape="${x.key}" aria-pressed="${card.shape === x.key}">${x.label}</button>`).join('');
     $('#shareimg-dim').value = card.dim;
-    $('#shareimg-share').hidden = !(typeof navigator.canShare === 'function' && typeof File === 'function'
-      && navigator.canShare({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] }));
     drawCard();
   }
 
@@ -1098,9 +1101,16 @@
     renderCard();
   }
 
-  const cardBlob = () => new Promise((resolve) => {
-    $('#shareimg-canvas').toBlob((blob) => resolve(blob), 'image/jpeg', 0.92);
+  const cardBlob = (type = 'image/jpeg') => new Promise((resolve) => {
+    $('#shareimg-canvas').toBlob((blob) => resolve(blob), type, 0.92);
   });
+  const X_HINT = 'X の投稿画面が開いたら、入力欄で貼り付け(Ctrl+V / ⌘V、スマホは長押し→ペースト)をすると画像が付きます。';
+  const X_HINT_SAVE = '画像を自動で渡せませんでした。「画像を保存する」で保存して、投稿に添付してください。';
+  /** 画像をクリップボードに入れられるブラウザか (入れられれば、X の投稿画面で貼り付けて添付できる) */
+  const CAN_COPY_IMAGE = typeof ClipboardItem === 'function' && typeof navigator.clipboard?.write === 'function';
+  /** 共有シートに画像ファイルを渡せる端末か (主にスマホ) */
+  const canShareImage = () => typeof navigator.canShare === 'function' && typeof File === 'function'
+    && navigator.canShare({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] });
 
   function initCard() {
     $('#shareimg-file').addEventListener('change', async (e) => {
@@ -1166,11 +1176,34 @@
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       toast('画像を保存しました');
     });
-    $('#shareimg-share').addEventListener('click', async () => {
-      const blob = await cardBlob();
-      if (!blob) return;
-      const file = new File([blob], `lovelive${YEAR}.jpg`, { type: blob.type });
-      navigator.share({ files: [file], text: card.text, url: card.url }).catch(() => {});
+
+    // ほかのアプリで共有: 写真があり、端末が対応していれば画像も一緒に渡す
+    $('#btn-native').addEventListener('click', async () => {
+      const data = { title: card.title, text: card.text, url: card.url };
+      if (card.photo && canShareImage()) {
+        const blob = await cardBlob();
+        if (blob) data.files = [new File([blob], `lovelive${YEAR}.jpg`, { type: blob.type })];
+      }
+      navigator.share(data).catch(() => {});
+    });
+
+    // X にポスト: 投稿画面には画像を直接渡せないので、写真があるときは先に画像をコピーしておき、
+    // 開いた投稿画面で貼り付けてもらう。コピーできなければ、そのまま投稿画面を開く
+    $('#link-x').addEventListener('click', async (e) => {
+      if (!card.photo || !CAN_COPY_IMAGE) return;
+      e.preventDefault();
+      const href = e.currentTarget.href;
+      let copied = false;
+      try {
+        const blob = await cardBlob('image/png');
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        copied = true;
+      } catch { /* 権限がない・非対応の形式など。投稿画面は開く */ }
+      // 投稿画面から戻ってきたときにも読めるよう、ボタンの下の説明に結果を残す
+      $('#share-x-hint').textContent = copied ? `画像をコピーしました。${X_HINT}` : X_HINT_SAVE;
+      const win = window.open(href, '_blank');
+      if (win) win.opener = null;
+      else location.href = href; // ポップアップが止められたら、このタブで開く
     });
   }
 

@@ -173,8 +173,7 @@
           <input id="shareimg-dim" type="range" min="0" max="85" value="45">
         </label>
         <div class="share-actions">
-          <button class="btn btn-primary" id="shareimg-save" type="button">画像を保存する</button>
-          <button class="btn btn-ghost" id="shareimg-share" type="button" hidden>画像と URL をまとめて共有</button>
+          <button class="btn btn-ghost" id="shareimg-save" type="button">画像を保存する</button>
         </div>
       </div>
     </div>
@@ -188,6 +187,7 @@
     <p class="dialog-warn" id="share-warn" hidden>URL が長いため、アプリによっては送信できない場合があります。</p>
     <div class="share-actions">
       <a class="btn btn-dark" id="link-x" target="_blank" rel="noopener">X にポストする</a>
+      <p class="dialog-note" id="share-x-hint" hidden></p>
       <button class="btn btn-ghost" id="btn-native" type="button" hidden>ほかのアプリで共有</button>
       <a class="btn btn-ghost" id="link-open" target="_blank" rel="noopener">まとめページを開く</a>
     </div>
