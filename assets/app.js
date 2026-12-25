@@ -79,6 +79,9 @@
 
   let catalog = [];               // [{id,date,title,series,kind,venue,pref,cast}]
   let catalogById = new Map();
+  let tourEvents = new Map();     // 行キー → その公演 (ツアー) の全公演回
+  let openRow = null;             // 一覧で開いている行のキー
+  let draft = { ids: new Set(), form: '' }; // 開いている行で選びかけの「どの回」「参加のしかた」
   const state = { name: '', comment: '', picks: {}, customs: [] };
   const ui = {
     seg: 'series', series: 'all', castGroup: 'all', castName: '', region: 'all', query: '', only: false,
@@ -153,8 +156,11 @@
     return { items, missing };
   }
   /** 自分で追加したイベントを、カタログのイベントと同じ形にする */
-  const customEvent = (c) => ({ ...c, id: c.uid, custom: true, pref: c.abroad ? '海外' : '' });
+  const customEvent = (c) => ({ ...c, id: c.uid, custom: true, pref: c.abroad ? '海外' : '', tour: c.title, label: '' });
   const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.title.localeCompare(b.title, 'ja'));
+  /** 一覧の行のキー。カタログのイベントは公演 (ツアー) ごと、自分で追加したものは1件ごと */
+  const rowOf = (ev) => (ev.custom ? ev.id : ev.row);
+  const countRows = (events) => new Set(events.map(rowOf)).size;
   const countOf = (data) => Object.keys(data.picks).length + data.customs.length;
 
   /* ---------- 共有URLのエンコード ---------- */
@@ -285,6 +291,7 @@
       seriesCount.set(it.series, (seriesCount.get(it.series) || 0) + 1);
       monthCount[+it.date.slice(5, 7)]++;
     }
+    const tourCount = countRows(items);
     const abroadTrips = items.filter((it) => it.abroad && it.form === 'g').length;
     const activeMonths = monthCount.filter((n) => n > 0).length;
     const peak = Math.max(...monthCount);
@@ -293,6 +300,7 @@
 
     const stats = [
       ...FORMS.filter((f) => formCount[f.key]).map((f) => [f.label, formCount[f.key], '回']),
+      ...(tourCount < total ? [['公演・ツアー', tourCount, '本']] : []),
       ...(abroadTrips ? [['海外遠征', abroadTrips, '回']] : []),
       ['参加した月', activeMonths, '/12'],
       ['いちばん通った月', peakMonths.slice(0, 2).map((m) => m + '月').join('・') + (peakMonths.length > 2 ? ' ほか' : ''), `${peakMonths.length > 1 ? '各' : ''}${peak}回`, true],
@@ -377,12 +385,13 @@
     const seriesCount = new Map();
     for (const ev of all) seriesCount.set(ev.series, (seriesCount.get(ev.series) || 0) + 1);
     const groupCount = new Map();
-    const nameCount = new Map();
+    const nameRows = new Map(); // 件数は行 (公演) の数で数える
     for (const ev of castEvents) {
       const names = castNamesOf(ev);
-      for (const n of names) nameCount.set(n, (nameCount.get(n) || 0) + 1);
+      for (const n of names) nameRows.set(n, (nameRows.get(n) || new Set()).add(rowOf(ev)));
       for (const g of new Set(names.map((n) => CAST_GROUP_OF[n]))) groupCount.set(g, (groupCount.get(g) || 0) + 1);
     }
+    const nameCount = new Map([...nameRows].map(([n, rows]) => [n, rows.size]));
 
     // 件数がなくなった選択は「すべて」に戻す
     if (ui.series !== 'all' && (ui.series === 'cast' || !seriesCount.has(ui.series))) ui.series = 'all';
@@ -390,8 +399,8 @@
     if (ui.castName && !nameCount.has(ui.castName)) ui.castName = '';
 
     const segs = [
-      { key: 'series', label: 'シリーズのイベント', n: all.length - castEvents.length },
-      { key: 'cast', label: 'キャスト個人のイベント', n: castEvents.length },
+      { key: 'series', label: 'シリーズのイベント', n: countRows(all.filter((ev) => !isCastEvent(ev))) },
+      { key: 'cast', label: 'キャスト個人のイベント', n: countRows(castEvents) },
     ];
     $('#seg-tabs').innerHTML = segs.map((g) => `
       <button type="button" class="seg-tab" data-seg="${g.key}" aria-pressed="${ui.seg === g.key}">${g.label}<small>${g.n}</small></button>`).join('');
@@ -426,33 +435,85 @@
   }
   const isBypassed = () => ui.query.trim() !== '' || ui.only;
 
-  function formSwitch(id, form) {
-    return `<span class="seg" role="group" aria-label="参加のしかた">
-      ${FORMS.map((f) => `<button type="button" data-form="${f.key}" data-id="${esc(id)}" aria-pressed="${f.key === form}">${f.label}</button>`).join('')}
-    </span>`;
+  /* ----- 一覧の行 -----
+     一覧は「公演 (ツアー)」ごとに1行。行を押すと下に開き、どの回に・どう参加したかを選ぶ。
+     両方が決まったら自動で閉じて、選んだ内容を会場名の右にチップで表示する。 */
+  const pickedForm = (ev) => (ev.custom ? ev.form : state.picks[ev.id]);
+  const byPerf = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.slot || 0) - (b.slot || 0) || a.title.localeCompare(b.title, 'ja'));
+
+  /** イベントの配列 → 行の配列 (初日の早い順) */
+  function groupRows(events) {
+    const map = new Map();
+    for (const ev of events) {
+      const key = rowOf(ev);
+      if (!map.has(key)) map.set(key, { key, title: ev.tour, series: ev.series, custom: ev.custom, events: [] });
+      map.get(key).events.push(ev);
+    }
+    const rows = [...map.values()];
+    for (const g of rows) g.events.sort(byPerf);
+    return rows.sort((a, b) => byDate(a.events[0], b.events[0]));
+  }
+  const visibleRows = () => groupRows(allEvents().filter((ev) => matches(ev)));
+
+  /** その公演の中で、この回を区別できる短い名前 (「大阪公演 Day1」「昼公演」など) */
+  function perfName(ev) {
+    const all = ev.custom ? [ev] : tourEvents.get(ev.row);
+    if (all.length === 1) return '';
+    const unique = ev.label && all.filter((e) => e.label === ev.label).length === 1;
+    return unique ? ev.label : `${fmtDate(ev.date).text}${ev.label ? ` ${ev.label}` : ''}`;
   }
 
-  function rowHTML(ev) {
-    const d = fmtDate(ev.date);
-    const picked = ev.custom ? true : ev.id in state.picks;
-    const form = ev.custom ? ev.form : state.picks[ev.id];
-    const dateCls = d.w === 0 ? ' is-sun' : d.w === 6 ? ' is-sat' : '';
-    const body = `
-      <span class="ev-date${dateCls}"><b>${d.text}</b><small>${d.week}</small></span>
-      <span class="ev-body">
-        <span class="ev-title">${esc(ev.title)}</span>
-        <span class="ev-meta">${seriesTag(ev.series)}${ev.custom ? '<span class="tag tag-own">自分で追加</span>' : ''}${venueText(ev) ? `<span class="venue">${venueText(ev)}</span>` : ''}</span>
-      </span>`;
-    if (ev.custom) {
-      return `<li class="ev is-picked is-custom" data-id="${esc(ev.id)}">
-        <div class="ev-main"><span class="ev-check is-on" aria-hidden="true"></span>${body}</div>
-        <div class="ev-extra">${formSwitch(ev.id, form)}<button type="button" class="linklike danger" data-del="${esc(ev.id)}">削除</button></div>
-      </li>`;
-    }
-    return `<li class="ev${picked ? ' is-picked' : ''}" data-id="${esc(ev.id)}">
-      <label class="ev-main"><input type="checkbox" class="ev-input" data-id="${esc(ev.id)}"${picked ? ' checked' : ''}><span class="ev-check" aria-hidden="true"></span>${body}</label>
-      ${picked ? `<div class="ev-extra">${formSwitch(ev.id, form)}</div>` : ''}
+  function rowHTML(g) {
+    const first = g.events[0];
+    const last = g.events[g.events.length - 1];
+    const d = fmtDate(first.date);
+    const multiDay = first.date !== last.date;
+    const attended = (g.custom ? g.events : tourEvents.get(g.key)).filter(pickedForm).sort(byPerf);
+    const venues = [...new Set(g.events.map((ev) => ev.venue).filter(Boolean))];
+    const venueHTML = venues.length > 1 ? `${esc(venues[0])} ほか全${venues.length}会場` : venueText(first);
+    const open = openRow === g.key;
+    return `<li class="ev${attended.length ? ' is-picked' : ''}${open ? ' is-open' : ''}" data-row="${esc(g.key)}">
+      <button type="button" class="ev-main" data-open="${esc(g.key)}" aria-expanded="${open}">
+        <span class="ev-check${attended.length ? ' is-on' : ''}" aria-hidden="true"></span>
+        <span class="ev-date${multiDay ? '' : d.w === 0 ? ' is-sun' : d.w === 6 ? ' is-sat' : ''}"><b>${d.text}</b><small>${multiDay ? `〜${fmtDate(last.date).text}` : d.week}</small></span>
+        <span class="ev-body">
+          <span class="ev-title">${esc(g.title)}</span>
+          <span class="ev-meta">${seriesTag(g.series)}${g.custom ? '<span class="tag tag-own">自分で追加</span>' : ''}${
+            venueHTML ? `<span class="venue">${venueHTML}</span>` : ''}${
+            g.events.length > 1 ? `<span class="perf-count">全${g.events.length}公演</span>` : ''}${
+            attended.map((ev) => `<span class="att form form-${pickedForm(ev)}">${perfName(ev) ? `${esc(perfName(ev))}・` : ''}${FORM_BY_KEY[pickedForm(ev)].label}</span>`).join('')}</span>
+        </span>
+      </button>
+      ${open ? panelHTML(g) : ''}
     </li>`;
+  }
+
+  /** 行を開いたときの選択パネル */
+  function panelHTML(g) {
+    const single = g.events.length === 1;
+    const current = single ? pickedForm(g.events[0]) : '';
+    const canCancel = single ? !!current : g.events.some(pickedForm);
+    const perfStep = single ? '' : `
+      <div class="pick-step" role="group" aria-label="どの回に参加したか">
+        <span class="field-label">どの回に参加しましたか? <small>(複数選べます)</small></span>
+        <div class="chips chips-facet">
+          ${g.events.map((ev) => {
+            const d = fmtDate(ev.date);
+            const f = pickedForm(ev);
+            return `<button type="button" class="chip" data-perf="${esc(ev.id)}" aria-pressed="${draft.ids.has(ev.id)}">${d.text}(${d.week})${
+              ev.label ? ` ${esc(ev.label)}` : ''}${f ? `<small class="form form-${f}">${FORM_BY_KEY[f].label}</small>` : ''}</button>`;
+          }).join('')}
+        </div>
+      </div>`;
+    return `<div class="ev-panel">${perfStep}
+      <div class="pick-step" role="group" aria-label="参加のしかた">
+        <span class="field-label">参加のしかた${single ? '' : ' <small>(選ぶと閉じます)</small>'}</span>
+        <div class="chips chips-facet">
+          ${FORMS.map((f) => `<button type="button" class="chip" data-pickform="${f.key}" aria-pressed="${(draft.form || current) === f.key}">${f.label}</button>`).join('')}
+          ${canCancel ? `<button type="button" class="chip chip-cancel" data-pickform="x" aria-pressed="${draft.form === 'x'}">${g.custom ? '削除する' : '参加を取り消す'}</button>` : ''}
+        </div>
+      </div>
+    </div>`;
   }
 
   /* ----- くわしい絞り込み -----
@@ -525,18 +586,20 @@
       for (const ev of all) {
         const v = f.valueOf(ev);
         if (v === undefined || !matches(ev, f.key)) continue;
-        const o = found.get(v) || { value: v, n: 0, first: ev.date, ev };
-        o.n++;
+        const o = found.get(v) || { value: v, rows: new Set(), perfs: 0, first: ev.date, ev };
+        o.rows.add(rowOf(ev));
+        o.perfs++;
         if (ev.date < o.first) o.first = ev.date;
         found.set(v, o);
       }
+      for (const o of found.values()) o.n = o.rows.size; // 件数は一覧の行 (公演) の数
       const selected = (v) => (f.select ? ui.f[f.key] === v : ui.f[f.key].has(v));
       let opts;
       if (f.options) {
         opts = f.options.map(([value, text]) => ({ value, text, n: (found.get(value) || {}).n || 0 }));
       } else {
         const chosen = f.select ? [ui.f[f.key]].filter(Boolean) : [...ui.f[f.key]];
-        for (const v of chosen) if (!found.has(v)) found.set(v, { value: v, n: 0, first: '', ev: all.find((ev) => f.valueOf(ev) === v) || {} });
+        for (const v of chosen) if (!found.has(v)) found.set(v, { value: v, n: 0, perfs: 0, first: '', ev: all.find((ev) => f.valueOf(ev) === v) || {} });
         opts = [...found.values()].sort(f.sort).map((o) => ({ ...o, text: f.text ? f.text(o.value, o.ev) : o.value }));
       }
       if (f.select) {
@@ -544,7 +607,7 @@
           <span class="field-label">${esc(f.label)}</span>
           <select data-facet="${f.key}">
             <option value="">指定なし(候補 ${opts.length}件)</option>
-            ${opts.map((o) => `<option value="${esc(o.value)}"${selected(o.value) ? ' selected' : ''}>${esc(o.text)}(${o.n})</option>`).join('')}
+            ${opts.map((o) => `<option value="${esc(o.value)}"${selected(o.value) ? ' selected' : ''}>${esc(o.text)}(${f.key === 'tour' ? `${o.perfs}回` : o.n})</option>`).join('')}
           </select>
         </label>`;
       }
@@ -557,9 +620,9 @@
       </div>`;
     }).join('');
     const active = FACETS.filter(facetActive).length;
-    const hits = all.filter((ev) => matches(ev)).length;
+    const hits = countRows(all.filter((ev) => matches(ev)));
     // パネルが長いので、いま何件まで絞れているかをパネルの中にも出す
-    $('#more-body').innerHTML = html + `<p class="more-result"><span><b>${hits}</b>件が該当</span>${
+    $('#more-body').innerHTML = html + `<p class="more-result"><span><b>${hits}</b>件の公演が該当</span>${
       active ? '<button type="button" class="linklike" data-clear>くわしい条件をクリア</button>' : ''}</p>`;
 
     const badge = $('#more-count');
@@ -568,34 +631,34 @@
     $('#btn-clear').hidden = !active && ui.region === 'all';
   }
 
-  /** keep: 絞り込みが変わっていない再描画 (開いた一覧を畳み直さない) */
+  /** keep: 絞り込みが変わっていない再描画 (開いた一覧や行を畳み直さない) */
   function renderCatalog({ keep = false } = {}) {
-    if (!keep) listExpanded = false;
-    const list = visibleEvents();
-    const foldable = isCollapsible(list.length);
-    const shown = foldable && !listExpanded ? list.slice(0, LIST_LIMIT) : list;
+    if (!keep) { listExpanded = false; openRow = null; }
+    const rows = visibleRows();
+    const foldable = isCollapsible(rows.length);
+    const shown = foldable && !listExpanded ? rows.slice(0, LIST_LIMIT) : rows;
     const box = $('#catalog');
     $('#list-note').textContent = !catalog.length ? ''
       : `${isBypassed() ? 'すべてのイベントから ' : ''}${
-        shown.length < list.length ? `${list.length}件中 ${shown.length}件を表示中。` : `${list.length}件を表示中。`}${
-        isBypassed() ? '' : '1公演ごとにチェックできます。'}`;
-    if (!list.length) {
+        shown.length < rows.length ? `${rows.length}件中 ${shown.length}件を表示中。` : `${rows.length}件を表示中。`}${
+        isBypassed() ? '' : '押すと、参加した回と参加のしかたを選べます。'}`;
+    if (!rows.length) {
       box.innerHTML = `<div class="card empty"><p class="empty-title">該当するイベントがありません</p>
         <p>条件を変えるか、「リストにないイベントを追加する」から自分で追加できます。</p></div>`;
       return;
     }
     let html = '';
     let cur = 0;
-    for (const ev of shown) {
-      const m = +ev.date.slice(5, 7);
+    for (const g of shown) {
+      const m = +g.events[0].date.slice(5, 7);
       if (m !== cur) {
         if (cur) html += '</ul>';
         html += `<h2 class="month"><span>${m}月</span></h2><ul class="ev-list">`;
         cur = m;
       }
-      html += rowHTML(ev);
+      html += rowHTML(g);
     }
-    box.innerHTML = html + '</ul>' + (foldable ? foldButton('list', listExpanded, list.length - shown.length) : '');
+    box.innerHTML = html + '</ul>' + (foldable ? foldButton('list', listExpanded, rows.length - shown.length) : '');
   }
 
   /** 「すべて表示する / 折りたたむ」(イベント一覧・まとめ共通) */
@@ -606,7 +669,7 @@
     if ((btn.dataset.showAll || btn.dataset.showLess) === 'list') {
       listExpanded = expand;
       renderCatalog({ keep: true });
-      if (expand) document.querySelectorAll('#catalog .ev')[LIST_LIMIT]?.querySelector('input, button')?.focus({ preventScroll: true });
+      if (expand) document.querySelectorAll('#catalog .ev')[LIST_LIMIT]?.querySelector('button')?.focus({ preventScroll: true });
       else $('#catalog').scrollIntoView({ block: 'start' });
     } else {
       summaryExpanded = expand;
@@ -615,19 +678,50 @@
     }
   }
 
-  function refreshRow(id) {
-    const li = $(`#catalog .ev[data-id="${CSS.escape(id)}"]`);
+  /** 1行だけ描き直す。focusSel はその行の中でフォーカスを戻す先 */
+  function refreshRow(key, focusSel) {
+    const li = $(`#catalog .ev[data-row="${CSS.escape(key)}"]`);
     if (!li) return;
-    const ev = catalogById.get(id) || state.customs.map(customEvent).find((c) => c.id === id);
-    if (!ev) { li.remove(); return; }
-    if (ui.only && !ev.custom && !(id in state.picks)) { renderCatalog({ keep: true }); return; }
+    const g = visibleRows().find((r) => r.key === key);
+    if (!g) { renderCatalog({ keep: true }); return; } // 絞り込みから外れた (「選択済みだけ」で取り消した等)
     const tmp = document.createElement('ul');
-    tmp.innerHTML = rowHTML(ev);
-    const focusSel = document.activeElement && li.contains(document.activeElement)
-      ? (document.activeElement.dataset.form ? `[data-form="${document.activeElement.dataset.form}"]` : '.ev-input')
-      : null;
+    tmp.innerHTML = rowHTML(g);
     li.replaceWith(tmp.firstElementChild);
-    if (focusSel) $(`#catalog .ev[data-id="${CSS.escape(id)}"] ${focusSel}`)?.focus();
+    if (focusSel) $(`#catalog .ev[data-row="${CSS.escape(key)}"] ${focusSel}`)?.focus();
+  }
+
+  /** 行を開く / 閉じる */
+  function toggleRow(key) {
+    const prev = openRow;
+    openRow = prev === key ? null : key;
+    draft = { ids: new Set(), form: '' };
+    if (openRow) {
+      const g = visibleRows().find((r) => r.key === key);
+      if (g && g.events.length === 1) draft.ids.add(g.events[0].id); // 1公演だけなら「どの回」は決まっている
+    }
+    if (prev && prev !== key) refreshRow(prev);
+    refreshRow(key, '.ev-main');
+    // 開いたパネルが画面下のバーに隠れないようにする
+    if (openRow) $(`#catalog .ev[data-row="${CSS.escape(key)}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** 「どの回」と「参加のしかた」が両方そろったら反映して行を閉じる */
+  function commitDraft(key, focusSel) {
+    if (!draft.ids.size || !draft.form) { refreshRow(key, focusSel); return; }
+    let removedCustom = false;
+    for (const id of draft.ids) {
+      const custom = state.customs.find((c) => c.uid === id);
+      if (custom) {
+        if (draft.form === 'x') { state.customs = state.customs.filter((c) => c !== custom); removedCustom = true; }
+        else custom.form = draft.form;
+      } else if (draft.form === 'x') delete state.picks[id];
+      else state.picks[id] = draft.form;
+    }
+    openRow = null;
+    draft = { ids: new Set(), form: '' };
+    if (removedCustom) { renderFilters(); renderCatalog({ keep: true }); }
+    else refreshRow(key, '.ev-main');
+    onChanged();
   }
 
   function refreshCounts() {
@@ -743,7 +837,7 @@
       renderFilters();
       listExpanded = true; // 追加したイベントが畳まれて見えなくならないように
       renderCatalog({ keep: true });
-      $(`#catalog .ev[data-id="${CSS.escape(state.customs[state.customs.length - 1].uid)}"]`)?.scrollIntoView({ block: 'center' });
+      $(`#catalog .ev[data-row="${CSS.escape(state.customs[state.customs.length - 1].uid)}"]`)?.scrollIntoView({ block: 'center' });
       onChanged();
       toast('追加しました');
     });
@@ -808,30 +902,21 @@
     });
 
     const box = $('#catalog');
-    box.addEventListener('change', (e) => {
-      const input = e.target.closest('.ev-input');
-      if (!input) return;
-      const id = input.dataset.id;
-      if (input.checked) state.picks[id] = 'g'; else delete state.picks[id];
-      refreshRow(id);
-      onChanged();
-    });
     box.addEventListener('click', (e) => {
-      const seg = e.target.closest('[data-form]');
-      if (seg) {
-        const id = seg.dataset.id;
-        const custom = state.customs.find((c) => c.uid === id);
-        if (custom) custom.form = seg.dataset.form; else if (id in state.picks) state.picks[id] = seg.dataset.form;
-        refreshRow(id);
-        onChanged();
-        return;
-      }
-      const del = e.target.closest('[data-del]');
-      if (del) {
-        state.customs = state.customs.filter((c) => c.uid !== del.dataset.del);
-        renderFilters();
-        renderCatalog({ keep: true });
-        onChanged();
+      const li = e.target.closest('.ev');
+      if (!li) return;
+      const key = li.dataset.row;
+      const perf = e.target.closest('[data-perf]');
+      const form = e.target.closest('[data-pickform]');
+      if (perf) {
+        const id = perf.dataset.perf;
+        if (draft.ids.has(id)) draft.ids.delete(id); else draft.ids.add(id);
+        commitDraft(key, `[data-perf="${CSS.escape(id)}"]`);
+      } else if (form) {
+        draft.form = form.dataset.pickform;
+        commitDraft(key, `[data-pickform="${form.dataset.pickform}"]`);
+      } else if (e.target.closest('[data-open]')) {
+        toggleRow(key);
       }
     });
 
@@ -892,7 +977,15 @@
       const res = await fetch(new URL(`data/events-${YEAR}.json`, ROOT));
       if (res.ok) catalog = (await res.json()).events || [];
     } catch { /* カタログなしでも手入力で使える */ }
-    for (const ev of catalog) ev.abroad = !!ev.pref && !JP_PREFS.has(ev.pref);
+    const rowKeys = new Map(); // 公演 (ツアー) 名 → 行キー
+    for (const ev of catalog) {
+      ev.abroad = !!ev.pref && !JP_PREFS.has(ev.pref);
+      if (!ev.tour) ev.tour = ev.title;
+      if (!rowKeys.has(ev.tour)) rowKeys.set(ev.tour, `t${rowKeys.size}`);
+      ev.row = rowKeys.get(ev.tour);
+      ev.label = ev.title.startsWith(ev.tour) ? ev.title.slice(ev.tour.length).trim() : ev.title;
+      tourEvents.set(ev.row, [...(tourEvents.get(ev.row) || []), ev]);
+    }
     catalogById = new Map(catalog.map((ev) => [ev.id, ev]));
 
     const token = shareToken();
