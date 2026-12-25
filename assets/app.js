@@ -834,6 +834,355 @@
     native.onclick = () => navigator.share({ title, text: `${text} #${HASHTAG}`, url }).catch(() => {});
 
     $('#share-dialog').showModal();
+    card.url = url;
+    card.text = `${text} #${HASHTAG}`;
+    await openCard();
+  }
+
+  /* ---------- 写真入りのシェア画像 ----------
+     リンクプレビュー (OGP) は静的に作ってあるので人ごとに変えられない。代わりに、
+     自分の写真を背景にした画像をブラウザの中で描いて、保存・共有できるようにする。
+     写真はこの端末の外には出さない (縮小したものを localStorage に置くだけ)。 */
+  const PHOTO_KEY = 'llyear2026:photo';
+  const SHAPES = [
+    { key: 'wide', label: '横長', w: 1200, h: 630 },
+    { key: 'square', label: '正方形', w: 1080, h: 1080 },
+    { key: 'tall', label: '縦長', w: 1080, h: 1920 },
+  ];
+  const card = { shape: 'wide', dim: 45, ox: 0.5, oy: 0.5, photo: null, url: '', text: '', ready: false };
+  const CARD_FONT = '"M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif';
+
+  const loadImage = (src) => new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = reject;
+    img.src = src;
+  });
+
+  async function setPhoto(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await loadImage(url);
+      // 保存できる大きさにするため、長辺 1920px まで縮小する
+      const scale = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * scale);
+      c.height = Math.round(img.naturalHeight * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL('image/jpeg', 0.86);
+      card.photo = await loadImage(dataUrl);
+      card.ox = 0.5;
+      card.oy = 0.5;
+      try { localStorage.setItem(PHOTO_KEY, dataUrl); } catch { /* 容量オーバーでも今回の表示には使える */ }
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  /** 幅に収まるように末尾を「…」で切る */
+  function fitText(ctx, text, maxWidth) {
+    if (ctx.measureText(text).width <= maxWidth) return text;
+    const chars = Array.from(text);
+    while (chars.length > 1 && ctx.measureText(chars.join('') + '…').width > maxWidth) chars.pop();
+    return chars.join('') + '…';
+  }
+  function wrapText(ctx, text, maxWidth, maxLines) {
+    const lines = [];
+    let line = '';
+    for (const ch of Array.from(text)) {
+      if (ctx.measureText(line + ch).width > maxWidth && line) {
+        lines.push(line);
+        line = ch;
+        if (lines.length === maxLines) break;
+      } else line += ch;
+    }
+    if (lines.length < maxLines && line) lines.push(line);
+    else if (lines.length === maxLines && line) lines[maxLines - 1] = fitText(ctx, lines[maxLines - 1] + '…', maxWidth);
+    return lines;
+  }
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  /** 画像の一覧用の短い題。「ラブライブ!○○学園スクールアイドル同好会 …」の長い冠を、シリーズの略称に置き換える */
+  function cardTitle(it) {
+    const m = /^ラブライブ![^\s]*\s+(.{6,})$/.exec(it.title);
+    if (!m) return it.title;
+    const short = SERIES_BY_KEY[it.series]?.short || '';
+    return !short || it.series === 'series' || m[1].includes(short) ? m[1] : `${short} ${m[1]}`;
+  }
+
+  function drawCard() {
+    const canvas = $('#shareimg-canvas');
+    const shape = SHAPES.find((x) => x.key === card.shape);
+    const W = shape.w;
+    const H = shape.h;
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+    const u = { wide: 1, square: 1.12, tall: 1.3 }[shape.key]; // 文字の基準サイズ
+    const pad = 64 * u;
+    const font = (px, weight = 800) => `${weight} ${Math.round(px * u)}px ${CARD_FONT}`;
+
+    // 背景
+    if (card.photo) {
+      const iw = card.photo.naturalWidth;
+      const ih = card.photo.naturalHeight;
+      const scale = Math.max(W / iw, H / ih);
+      const dw = iw * scale;
+      const dh = ih * scale;
+      ctx.drawImage(card.photo, (W - dw) * card.ox, (H - dh) * card.oy, dw, dh);
+      ctx.fillStyle = `rgba(20, 16, 50, ${card.dim / 100})`;
+      ctx.fillRect(0, 0, W, H);
+    } else {
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, '#1b1642');
+      g.addColorStop(1, '#2a2163');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+      // ペンライトの海 (毎回同じ並びになるよう擬似乱数を固定)
+      const colors = ['#e4007f', '#009fe8', '#f39800', '#a5469b', '#fb8a9b', '#1fa7a0', '#ffd93b', '#ffffff'];
+      let seed = 20260101;
+      const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+      for (let row = 0; row < 4; row++) {
+        const count = Math.round((28 + row * 4) * (W / 1200));
+        for (let i = 0; i < count; i++) {
+          ctx.fillStyle = colors[Math.floor(rnd() * colors.length)];
+          ctx.beginPath();
+          ctx.arc(((i + rnd() * 0.8) / count) * (W + 40) - 20, H - (98 - row * 28 - rnd() * 24) * u, (5 + row * 1.6 + rnd() * 3) * u, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // フッターの文字が背景に埋もれないよう、下端を少し暗くする
+    const fade = ctx.createLinearGradient(0, H - 150 * u, 0, H);
+    fade.addColorStop(0, 'rgba(20, 16, 50, 0)');
+    fade.addColorStop(1, 'rgba(20, 16, 50, .8)');
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, H - 150 * u, W, 150 * u);
+
+    const { items } = resolveItems(state);
+    const total = items.length;
+    const forms = FORMS.map((f) => [f.label, items.filter((it) => it.form === f.key).length]).filter(([, n]) => n);
+    const seriesRows = SERIES.map((x) => ({ ...x, n: items.filter((it) => it.series === x.key).length })).filter((x) => x.n);
+
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#fff';
+    if (card.photo) { ctx.shadowColor = 'rgba(0, 0, 0, .55)'; ctx.shadowBlur = 14 * u; }
+
+    // ラベル
+    let y = pad + 8 * u;
+    ctx.font = font(26);
+    const pill = SITE_NAME;
+    const pw = ctx.measureText(pill).width + 44 * u;
+    ctx.save();
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = card.photo ? 'rgba(20, 16, 50, .6)' : '#33297a';
+    roundRect(ctx, pad, y - 34 * u, pw, 50 * u, 25 * u);
+    ctx.fill();
+    ctx.restore();
+    ctx.fillText(pill, pad + 22 * u, y);
+
+    // 見出し
+    y += 96 * u;
+    ctx.font = font(44);
+    ctx.fillText(fitText(ctx, `${state.name ? `${state.name}さんの` : 'わたしの'}${YEAR}年`, W - pad * 2), pad, y);
+
+    // 件数
+    const numSize = { wide: 190, square: 250, tall: 280 }[shape.key];
+    y += (numSize * 0.9 + 14) * u;
+    ctx.font = font(numSize);
+    ctx.fillStyle = '#ffd93b';
+    ctx.fillText(String(total), pad - 6 * u, y);
+    const nw = ctx.measureText(String(total)).width;
+    ctx.fillStyle = '#fff';
+    ctx.font = font(60);
+    ctx.fillText('イベント', pad + nw + 18 * u, y - 46 * u);
+    ctx.font = font(30, 700);
+    ctx.fillText('に参加しました', pad + nw + 20 * u, y);
+
+    // 参加のしかた
+    y += 62 * u;
+    ctx.font = font(30, 700);
+    ctx.fillText(fitText(ctx, forms.map(([label, n]) => `${label} ${n}`).join(' ・ '), W - pad * 2), pad, y);
+
+    // シリーズ別
+    y += 58 * u;
+    ctx.font = font(26, 700);
+    let x = pad;
+    let rows = 1;
+    const maxRows = shape.key === 'wide' ? 2 : 3;
+    for (const row of seriesRows) {
+      const label = `${row.short} ${row.n}`;
+      const w = 34 * u + ctx.measureText(label).width + 28 * u;
+      if (x + w > W - pad && x > pad) {
+        if (rows === maxRows) break;
+        rows++;
+        x = pad;
+        y += 44 * u;
+      }
+      ctx.save();
+      ctx.shadowColor = 'transparent';
+      ctx.fillStyle = row.color;
+      ctx.beginPath();
+      ctx.arc(x + 11 * u, y - 9 * u, 11 * u, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 2 * u;
+      ctx.strokeStyle = 'rgba(255, 255, 255, .9)';
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillText(label, x + 32 * u, y);
+      x += w;
+    }
+
+    // ひとこと (横長は入れる場所がないので省く)
+    if (state.comment && shape.key !== 'wide') {
+      y += 78 * u;
+      ctx.font = font(30, 700);
+      for (const line of wrapText(ctx, state.comment, W - pad * 2, 2)) {
+        ctx.fillText(line, pad, y);
+        y += 44 * u;
+      }
+      y -= 44 * u;
+    }
+
+    // 参加したイベント (縦長だけ)
+    if (shape.key === 'tall') {
+      y += 96 * u;
+      ctx.font = font(24, 700);
+      const lineH = 44 * u;
+      const maxLines = Math.max(0, Math.floor((H - pad - 70 * u - y) / lineH));
+      const shown = items.length > maxLines ? items.slice(0, Math.max(0, maxLines - 1)) : items;
+      for (const it of shown) {
+        const d = fmtDate(it.date);
+        ctx.fillText(fitText(ctx, `${d.text}  ${cardTitle(it)}`, W - pad * 2), pad, y);
+        y += lineH;
+      }
+      if (shown.length < items.length) ctx.fillText(`ほか ${items.length - shown.length}件`, pad, y);
+    }
+
+    // フッター
+    ctx.font = font(24, 700);
+    ctx.fillText(`#${HASHTAG}`, pad, H - pad * 0.62);
+    // サイトの場所。ハッシュタグと重なる幅なら、ホスト名だけにするか省く
+    const room = W - pad * 2 - ctx.measureText(`#${HASHTAG}`).width - 40 * u;
+    const host = [(ROOT.host + ROOT.pathname).replace(/\/$/, ''), ROOT.host].find((x) => x && ctx.measureText(x).width <= room);
+    if (host) {
+      ctx.globalAlpha = 0.85;
+      ctx.fillText(host, W - pad - ctx.measureText(host).width, H - pad * 0.62);
+      ctx.globalAlpha = 1;
+    }
+    card.ready = true;
+  }
+
+  function renderCardControls() {
+    $('#shareimg-shape').innerHTML = SHAPES.map((x) => `
+      <button type="button" data-shape="${x.key}" aria-pressed="${card.shape === x.key}">${x.label}</button>`).join('');
+    const has = !!card.photo;
+    $('#shareimg-clear').hidden = !has;
+    $('#shareimg-hint').hidden = !has;
+    $('#shareimg-dim-row').hidden = !has;
+    $('#shareimg-canvas').classList.toggle('can-drag', has);
+    $('#shareimg-share').hidden = !(typeof navigator.canShare === 'function' && typeof File === 'function'
+      && navigator.canShare({ files: [new File([''], 'a.png', { type: 'image/png' })] }));
+  }
+
+  async function openCard() {
+    if (!card.photo) {
+      try {
+        const saved = localStorage.getItem(PHOTO_KEY);
+        if (saved) card.photo = await loadImage(saved);
+      } catch { /* 保存した写真が読めなくても続行 */ }
+    }
+    // 文字のフォントを先に読み込んでから描く (読めなければ端末のフォントで描く)
+    try { await document.fonts.load(`800 40px ${CARD_FONT}`, `${SITE_NAME}イベントに参加しました0123456789`); } catch { /* 続行 */ }
+    renderCardControls();
+    drawCard();
+  }
+
+  const cardBlob = () => new Promise((resolve) => {
+    const type = card.photo ? 'image/jpeg' : 'image/png';
+    $('#shareimg-canvas').toBlob((blob) => resolve(blob), type, 0.92);
+  });
+
+  function initCard() {
+    $('#shareimg-file').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        await setPhoto(file);
+      } catch {
+        toast('この写真は読み込めませんでした');
+        return;
+      }
+      renderCardControls();
+      drawCard();
+    });
+    $('#shareimg-clear').addEventListener('click', () => {
+      card.photo = null;
+      try { localStorage.removeItem(PHOTO_KEY); } catch { /* 続行 */ }
+      renderCardControls();
+      drawCard();
+    });
+    $('#shareimg-shape').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-shape]');
+      if (!btn) return;
+      card.shape = btn.dataset.shape;
+      renderCardControls();
+      drawCard();
+      $(`#shareimg-shape [data-shape="${card.shape}"]`)?.focus();
+    });
+    $('#shareimg-dim').addEventListener('input', (e) => { card.dim = +e.target.value; drawCard(); });
+
+    // ドラッグで写真の見える位置を動かす
+    const canvas = $('#shareimg-canvas');
+    let drag = null;
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!card.photo) return;
+      drag = { x: e.clientX, y: e.clientY };
+      canvas.setPointerCapture(e.pointerId);
+      canvas.classList.add('is-dragging');
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!drag || !card.photo) return;
+      const rect = canvas.getBoundingClientRect();
+      const k = canvas.width / rect.width;
+      const scale = Math.max(canvas.width / card.photo.naturalWidth, canvas.height / card.photo.naturalHeight);
+      const slackX = canvas.width - card.photo.naturalWidth * scale;   // 0 以下
+      const slackY = canvas.height - card.photo.naturalHeight * scale;
+      if (slackX < -1) card.ox = Math.min(1, Math.max(0, card.ox + ((e.clientX - drag.x) * k) / slackX));
+      if (slackY < -1) card.oy = Math.min(1, Math.max(0, card.oy + ((e.clientY - drag.y) * k) / slackY));
+      drag = { x: e.clientX, y: e.clientY };
+      drawCard();
+    });
+    const endDrag = () => { drag = null; canvas.classList.remove('is-dragging'); };
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+
+    $('#shareimg-save').addEventListener('click', async () => {
+      const blob = await cardBlob();
+      if (!blob) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `lovelive${YEAR}.${card.photo ? 'jpg' : 'png'}`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      toast('画像を保存しました');
+    });
+    $('#shareimg-share').addEventListener('click', async () => {
+      const blob = await cardBlob();
+      if (!blob) return;
+      const file = new File([blob], `lovelive${YEAR}.${card.photo ? 'jpg' : 'png'}`, { type: blob.type });
+      navigator.share({ files: [file], text: card.text, url: card.url }).catch(() => {});
+    });
   }
 
   async function copyText(text) {
@@ -1001,6 +1350,7 @@
     $('#tab-pick').addEventListener('click', () => setTab('pick'));
     $('#tab-summary').addEventListener('click', () => setTab('summary'));
     $('#btn-share').addEventListener('click', openShare);
+    initCard();
     $('#btn-copy').addEventListener('click', () => copyText($('#share-url').value));
     $('#share-url').addEventListener('focus', (e) => e.target.select());
     $('#share-dialog').addEventListener('click', (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });

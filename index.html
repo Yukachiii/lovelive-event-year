@@ -170,6 +170,31 @@
       <a class="btn btn-ghost" id="link-open" target="_blank" rel="noopener">まとめページを開く</a>
     </div>
     <p class="dialog-note">リストの内容は URL の中に入っています。サーバーには送信・保存されません。</p>
+
+    <section class="shareimg" aria-labelledby="shareimg-title">
+      <h3 id="shareimg-title">写真入りのシェア画像を作る</h3>
+      <p class="dialog-note">思い出の一枚を背景にした画像を作れます。投稿するときに、上の URL と一緒に添付してください。写真はこの端末の中だけで使い、どこにも送信されません。</p>
+      <div class="shareimg-stage">
+        <canvas id="shareimg-canvas" width="1200" height="630" role="img" aria-label="シェア用画像のプレビュー"></canvas>
+      </div>
+      <p class="dialog-note" id="shareimg-hint" hidden>画像をドラッグすると、写真の見える位置を動かせます。</p>
+      <div class="shareimg-row">
+        <label class="btn btn-ghost shareimg-pick"><input id="shareimg-file" class="visually-hidden" type="file" accept="image/*">写真を選ぶ</label>
+        <button class="linklike" id="shareimg-clear" type="button" hidden>写真を外す</button>
+      </div>
+      <div class="shareimg-row">
+        <span class="filter-label" id="shareimg-shape-label">かたち</span>
+        <span class="seg" id="shareimg-shape" role="group" aria-labelledby="shareimg-shape-label"></span>
+      </div>
+      <label class="shareimg-row" id="shareimg-dim-row" hidden>
+        <span class="filter-label">写真の暗さ</span>
+        <input id="shareimg-dim" type="range" min="0" max="85" value="45">
+      </label>
+      <div class="share-actions">
+        <button class="btn btn-primary" id="shareimg-save" type="button">画像を保存する</button>
+        <button class="btn btn-ghost" id="shareimg-share" type="button" hidden>画像と URL をまとめて共有</button>
+      </div>
+    </section>
   </div>
 </dialog>
 
